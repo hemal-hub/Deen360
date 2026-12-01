@@ -86,20 +86,6 @@ export default defineConfig(() => {
                 },
               },
             },
-            {
-              urlPattern: /\/api\/quran-audio\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'deen360-quran-audio',
-                expiration: {
-                  maxEntries: 60,
-                  maxAgeSeconds: 60 * 60 * 24 * 30,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
           ],
         },
         devOptions: {

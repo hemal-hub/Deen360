@@ -130,11 +130,15 @@ export default function App() {
     setPendingSurahNumber(null);
   }, []);
 
+  const handleSplashComplete = useCallback(() => {
+    setShowSplash(false);
+  }, []);
+
   if (showSplash) {
     return (
       <SplashScreen
         language={preferences.language}
-        onComplete={() => setShowSplash(false)}
+        onComplete={handleSplashComplete}
       />
     );
   }
@@ -216,7 +220,12 @@ export default function App() {
             />
           )}
 
-          {activeRoute === 'qibla' && <QiblaCompass preferences={preferences} />}
+          {activeRoute === 'qibla' && (
+            <QiblaCompass
+              preferences={preferences}
+              onUpdatePreferences={updatePreferences}
+            />
+          )}
 
           {activeRoute === 'tasbih' && (
             <DigitalTasbih

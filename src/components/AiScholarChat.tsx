@@ -4,6 +4,7 @@ import {
   AlertCircle,
   Check,
   Copy,
+  RefreshCw,
   SendHorizontal,
   Sparkles,
   Trash2,
@@ -51,6 +52,7 @@ export function AiScholarChat({
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
 
@@ -58,40 +60,60 @@ export function AiScholarChat({
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, loading]);
 
-  const sendPrompt = async (promptText: string) => {
+  const sendPrompt = async (promptText: string, options?: { isRetry?: boolean }) => {
     const trimmed = promptText.trim();
     if (!trimmed || loading) return;
 
     setErrorMsg(null);
-    const userMsg: ChatMessage = {
-      id: `user-${Date.now()}`,
-      role: 'user',
-      content: trimmed,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
+    setLastFailedPrompt(null);
 
-    onAppendMessages([userMsg]);
-    setInput('');
+    if (!options?.isRetry) {
+      const userMsg: ChatMessage = {
+        id: `user-${Date.now()}`,
+        role: 'user',
+        content: trimmed,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
+      onAppendMessages([userMsg]);
+      setInput('');
+    }
     setLoading(true);
 
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 45_000);
+
     try {
+      const historyPayload = messages
+        .slice(-8)
+        .filter((m, idx, arr) => !(options?.isRetry && idx === arr.length - 1 && m.role === 'user' && m.content === trimmed))
+        .map((m) => ({ role: m.role, content: m.content }));
+
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           message: trimmed,
           language,
-          history: messages.slice(-8).map((m) => ({ role: m.role, content: m.content })),
+          history: historyPayload,
         }),
       });
 
-      const data = (await response.json()) as { reply?: string; error?: string };
+      const rawText = await response.text();
+      let data: { reply?: string; error?: string } = {};
+      try {
+        data = JSON.parse(rawText) as { reply?: string; error?: string };
+      } catch {
+        data = {};
+      }
+
       if (!response.ok || !data.reply) {
+        setLastFailedPrompt(trimmed);
         setErrorMsg(
           data.error ||
             (language === 'bn'
-              ? 'এই মুহূর্তে উত্তর পাওয়া যায়নি। অনুগ্রহ করে পরে আবার চেষ্টা করুন।'
-              : 'Unable to receive a response right now. Please try again shortly.')
+              ? 'এই মুহূর্তে উত্তর পাওয়া যায়নি। নিচের বাটনে ট্যাপ করে আবার চেষ্টা করুন।'
+              : 'Unable to receive a response right now. Please tap Retry below.')
         );
         return;
       }
@@ -103,13 +125,20 @@ export function AiScholarChat({
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
       onAppendMessages([assistantMsg]);
-    } catch {
+    } catch (err) {
+      setLastFailedPrompt(trimmed);
+      const isTimeout = err instanceof DOMException && err.name === 'AbortError';
       setErrorMsg(
-        language === 'bn'
-          ? 'সার্ভারের সাথে সংযোগ বিচ্ছিন্ন হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।'
-          : 'Network error while reaching the AI assistant. Please try again.'
+        isTimeout
+          ? language === 'bn'
+            ? 'উত্তর আসতে বেশি সময় লাগছে। অনুগ্রহ করে আবার চেষ্টা করুন।'
+            : 'The request timed out. Please try again.'
+          : language === 'bn'
+            ? 'সার্ভারের সাথে সংযোগ বিচ্ছিন্ন হয়েছে। ইন্টারনেট যাচাই করে আবার চেষ্টা করুন।'
+            : 'Network error while reaching the AI assistant. Please check your connection and try again.'
       );
     } finally {
+      window.clearTimeout(timeoutId);
       setLoading(false);
     }
   };
@@ -251,10 +280,23 @@ export function AiScholarChat({
         {errorMsg && (
           <div
             role="alert"
-            className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-[var(--d360-text)] flex items-start gap-2.5"
+            className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3.5 text-sm text-[var(--d360-text)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
           >
-            <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
-            <span>{errorMsg}</span>
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+              <span>{errorMsg}</span>
+            </div>
+            {lastFailedPrompt && (
+              <button
+                type="button"
+                onClick={() => void sendPrompt(lastFailedPrompt, { isRetry: true })}
+                disabled={loading}
+                className="min-h-[38px] shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#046A4E] hover:bg-[#035740] px-3.5 text-xs font-semibold text-white transition-colors"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>{language === 'bn' ? 'আবার চেষ্টা করুন' : 'Retry'}</span>
+              </button>
+            )}
           </div>
         )}
 

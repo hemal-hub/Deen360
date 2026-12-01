@@ -32,10 +32,27 @@ export function pad3(num: number): string {
   return String(Math.max(0, Math.floor(num))).padStart(3, '0');
 }
 
-export function getQuranAudioUrl(
+export function getDirectQuranAudioUrl(
+  reciter: ReciterId,
+  surahNumber: number,
+  ayahNumber: number
+): string {
+  const info = QURAN_RECITERS.find((r) => r.id === reciter) ?? QURAN_RECITERS[0];
+  return `https://everyayah.com/data/${info.everyAyahFolder}/${pad3(surahNumber)}${pad3(ayahNumber)}.mp3`;
+}
+
+export function getProxyQuranAudioUrl(
   reciter: ReciterId,
   surahNumber: number,
   ayahNumber: number
 ): string {
   return `/api/quran-audio/${reciter}/${surahNumber}/${ayahNumber}`;
+}
+
+export function getQuranAudioUrl(
+  reciter: ReciterId,
+  surahNumber: number,
+  ayahNumber: number
+): string {
+  return getProxyQuranAudioUrl(reciter, surahNumber, ayahNumber);
 }

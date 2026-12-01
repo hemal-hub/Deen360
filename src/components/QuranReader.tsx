@@ -19,7 +19,11 @@ import { getText } from '../data/i18n';
 import { QURAN_SURAHS } from '../data/quranData';
 import type { DeenAppState, QuranSurah, UserPreferences } from '../types';
 import { toBengaliDigits } from '../utils/islamicMath';
-import { getQuranAudioUrl, QURAN_RECITERS } from '../utils/quranAudio';
+import {
+  getDirectQuranAudioUrl,
+  getProxyQuranAudioUrl,
+  QURAN_RECITERS,
+} from '../utils/quranAudio';
 import type { ReciterId } from '../utils/quranAudio';
 import { IslamicLatticePattern } from './IslamicMotifs';
 
@@ -62,6 +66,7 @@ export function QuranReader({
   const [audioProgress, setAudioProgress] = useState<number>(0);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const playRequestIdRef = useRef<number>(0);
   const ayahRefs = useRef<Record<number, HTMLElement | null>>({});
 
   const activeSurah: QuranSurah | null = useMemo(
@@ -70,8 +75,13 @@ export function QuranReader({
   );
 
   const stopAudio = useCallback(() => {
+    playRequestIdRef.current += 1;
     const audio = audioRef.current;
     if (audio) {
+      audio.oncanplay = null;
+      audio.ontimeupdate = null;
+      audio.onended = null;
+      audio.onerror = null;
       audio.pause();
       audio.currentTime = 0;
     }
@@ -93,6 +103,7 @@ export function QuranReader({
   // Cleanup audio on unmount or Surah exit
   useEffect(() => {
     return () => {
+      playRequestIdRef.current += 1;
       const audio = audioRef.current;
       if (audio) {
         audio.pause();
@@ -101,13 +112,14 @@ export function QuranReader({
   }, []);
 
   const playAyahAt = useCallback(
-    async (surah: QuranSurah, index: number, reciterId: ReciterId = reciter) => {
+    (surah: QuranSurah, index: number, reciterId: ReciterId = reciter, useFallback = false) => {
       const ayah = surah.ayahs[index];
       if (!ayah) {
         stopAudio();
         return;
       }
 
+      const requestId = ++playRequestIdRef.current;
       setAudioError(null);
       setActiveAyahIndex(index);
       setIsBuffering(true);
@@ -122,27 +134,46 @@ export function QuranReader({
 
       if (!audioRef.current) {
         audioRef.current = new Audio();
+        audioRef.current.setAttribute('playsinline', 'true');
       }
       const audio = audioRef.current;
-      const url = getQuranAudioUrl(reciterId, surah.number, ayah.numberInSurah);
 
+      // Primary: Direct HTTPS CDN (native 206 streaming on Android/iOS); Fallback: Same-origin proxy
+      const primaryUrl = getDirectQuranAudioUrl(reciterId, surah.number, ayah.numberInSurah);
+      const fallbackUrl = getProxyQuranAudioUrl(reciterId, surah.number, ayah.numberInSurah);
+      const url = useFallback ? fallbackUrl : primaryUrl;
+
+      audio.oncanplay = null;
+      audio.ontimeupdate = null;
+      audio.onended = null;
+      audio.onerror = null;
       audio.pause();
       audio.src = url;
       audio.preload = 'auto';
 
+      audio.onplaying = () => {
+        if (playRequestIdRef.current !== requestId) return;
+        setIsPlaying(true);
+        setIsBuffering(false);
+        setAudioError(null);
+      };
+
       audio.oncanplay = () => {
+        if (playRequestIdRef.current !== requestId) return;
         setIsBuffering(false);
       };
 
       audio.ontimeupdate = () => {
+        if (playRequestIdRef.current !== requestId) return;
         if (audio.duration && Number.isFinite(audio.duration) && audio.duration > 0) {
           setAudioProgress(Math.min(1, audio.currentTime / audio.duration));
         }
       };
 
       audio.onended = () => {
+        if (playRequestIdRef.current !== requestId) return;
         if (index + 1 < surah.ayahs.length) {
-          void playAyahAt(surah, index + 1, reciterId);
+          playAyahAt(surah, index + 1, reciterId, useFallback);
         } else {
           setIsPlaying(false);
           setIsBuffering(false);
@@ -151,27 +182,56 @@ export function QuranReader({
       };
 
       audio.onerror = () => {
+        if (playRequestIdRef.current !== requestId) return;
+        if (!useFallback) {
+          playAyahAt(surah, index, reciterId, true);
+          return;
+        }
         setIsBuffering(false);
         setIsPlaying(false);
         setAudioError(
           isBn
-            ? 'অডিও লোড করা যায়নি। ইন্টারনেট সংযোগ পরীক্ষা করে পুনরায় চেষ্টা করুন।'
+            ? 'তিলাওয়াত অডিও লোড করা যায়নি। ইন্টারনেট সংযোগ পরীক্ষা করে পুনরায় চেষ্টা করুন।'
             : 'Unable to load recitation audio. Please check your connection and try again.'
         );
       };
 
-      try {
-        await audio.play();
-        setIsPlaying(true);
-        setIsBuffering(false);
-      } catch {
-        setIsBuffering(false);
-        setIsPlaying(false);
-        setAudioError(
-          isBn
-            ? 'ব্রাউজার অডিও প্লে ব্লক করেছে। প্লে বাটনে আবার ট্যাপ করুন।'
-            : 'Playback was paused by the browser. Please tap Play again.'
-        );
+      // Invoke play() synchronously within the user gesture handler for Android Chrome / iOS Safari
+      const playPromise = audio.play();
+      if (playPromise !== undefined) {
+        playPromise
+          .then(() => {
+            if (playRequestIdRef.current !== requestId) return;
+            setIsPlaying(true);
+            setIsBuffering(false);
+          })
+          .catch((err: unknown) => {
+            if (playRequestIdRef.current !== requestId) return;
+            const errName = err instanceof DOMException ? err.name : (err as Error)?.name ?? '';
+            // Ignore AbortError caused by quickly switching ayahs
+            if (errName === 'AbortError') return;
+
+            if (!useFallback && errName !== 'NotAllowedError') {
+              playAyahAt(surah, index, reciterId, true);
+              return;
+            }
+
+            setIsBuffering(false);
+            setIsPlaying(false);
+            if (errName === 'NotAllowedError') {
+              setAudioError(
+                isBn
+                  ? 'অডিও চালু করতে প্লে বাটনে আবার ট্যাপ করুন।'
+                  : 'Please tap Play once more to start audio playback.'
+              );
+            } else {
+              setAudioError(
+                isBn
+                  ? 'অডিও চালু করা যায়নি। ইন্টারনেট সংযোগ পরীক্ষা করে পুনরায় চেষ্টা করুন।'
+                  : 'Could not start audio playback. Please check your connection and try again.'
+              );
+            }
+          });
       }
     },
     [isBn, onRecordRead, reciter, stopAudio]
@@ -188,20 +248,22 @@ export function QuranReader({
     }
 
     if (audio && audio.src && !audio.ended && audio.currentTime > 0 && !audioError) {
-      audio
-        .play()
-        .then(() => setIsPlaying(true))
-        .catch(() => void playAyahAt(activeSurah, activeAyahIndex, reciter));
+      const p = audio.play();
+      if (p !== undefined) {
+        p.then(() => setIsPlaying(true)).catch(() =>
+          playAyahAt(activeSurah, activeAyahIndex, reciter)
+        );
+      }
       return;
     }
 
-    void playAyahAt(activeSurah, activeAyahIndex, reciter);
+    playAyahAt(activeSurah, activeAyahIndex, reciter);
   };
 
   const handleReciterChange = (nextReciter: ReciterId) => {
     setReciter(nextReciter);
     if (isPlaying && activeSurah) {
-      void playAyahAt(activeSurah, activeAyahIndex, nextReciter);
+      playAyahAt(activeSurah, activeAyahIndex, nextReciter);
     }
   };
 

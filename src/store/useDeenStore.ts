@@ -26,7 +26,7 @@ export function createDefaultState(): DeenAppState {
   const today = getDateKey(new Date());
   return {
     preferences: {
-      hasCompletedOnboarding: false,
+      hasCompletedOnboarding: true,
       displayName: 'Tariq Rahman',
       theme: 'light',
       language: 'en',

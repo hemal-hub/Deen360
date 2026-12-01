@@ -2,7 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -15,6 +15,18 @@ const RECITER_FOLDERS: Record<string, string> = {
   husary: 'Husary_128kbps',
   abdulbasit: 'Abdul_Basit_Murattal_192kbps',
 };
+
+// Small in-memory audio cache (max 40 clips) to speed up repeated Ayah playback & Range requests
+const audioCache = new Map<string, Buffer>();
+const MAX_AUDIO_CACHE = 40;
+
+function cacheAudioClip(key: string, buf: Buffer) {
+  if (audioCache.size >= MAX_AUDIO_CACHE) {
+    const firstKey = audioCache.keys().next().value;
+    if (firstKey) audioCache.delete(firstKey);
+  }
+  audioCache.set(key, buf);
+}
 
 function getAiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -42,7 +54,7 @@ Guidelines:
 2. Ground answers in the Quran and authentic Hadith collections (Sahih al-Bukhari, Sahih Muslim, Sunan collections) and mention the Surah:Ayah or collection reference clearly.
 3. Acknowledge mainstream scholarly differences respectfully (Hanafi, Shafi'i, Maliki, Hanbali) without sectarianism or polemics.
 4. For personal legal rulings (fatwas), family disputes, or medical/financial rulings, provide general educational context and gently advise consulting a qualified local scholar or imam.
-5. Keep responses structured, serene, concise (typically 120–260 words unless the user asks for an in-depth explanation), and easy to read on mobile screens. Do not use excessive emojis.`;
+5. Keep responses structured, serene, concise (typically 100–220 words unless the user asks for an in-depth explanation), and easy to read on mobile screens. Do not use excessive emojis.`;
 
 function extractErrorStatus(error: unknown): { status: number; message: string } {
   const errObj = error as { status?: number; code?: number; message?: string };
@@ -58,7 +70,43 @@ function extractErrorStatus(error: unknown): { status: number; message: string }
     const match = rawMsg.match(/"code"\s*:\s*(\d{3})/);
     if (match) status = Number(match[1]);
   }
+  if (rawMsg === 'AI_TIMEOUT') {
+    status = 504;
+  }
   return { status, message: rawMsg };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function buildConversationContents(history: IncomingMessage[], latestUserMessage: string) {
+  const rawTurns = [
+    ...history.map((item) => ({
+      role: (item.role === 'assistant' ? 'model' : 'user') as 'user' | 'model',
+      text: item.content.slice(0, 2000),
+    })),
+    {
+      role: 'user' as const,
+      text: latestUserMessage,
+    },
+  ];
+
+  // Merge consecutive messages with the same role so prior failed user sends never produce invalid turns
+  const merged: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
+  for (const turn of rawTurns) {
+    const prev = merged[merged.length - 1];
+    if (prev && prev.role === turn.role) {
+      prev.parts[0].text = `${prev.parts[0].text}\n\n${turn.text}`;
+    } else {
+      merged.push({ role: turn.role, parts: [{ text: turn.text }] });
+    }
+  }
+  // Ensure history starts with a user turn
+  while (merged.length > 1 && merged[0].role !== 'user') {
+    merged.shift();
+  }
+  return merged;
 }
 
 async function startServer() {
@@ -73,7 +121,7 @@ async function startServer() {
     });
   });
 
-  // Same-origin Quran audio proxy (avoids CORS/mixed-content/iframe restrictions for MP3 playback)
+  // Same-origin Quran audio proxy with full HTTP 206 Partial Content Range support for Android/iOS browsers
   app.get('/api/quran-audio/:reciter/:surah/:ayah', async (req, res) => {
     try {
       const { reciter, surah, ayah } = req.params;
@@ -96,20 +144,48 @@ async function startServer() {
 
       const surahStr = String(surahNum).padStart(3, '0');
       const ayahStr = String(ayahNum).padStart(3, '0');
-      const upstreamUrl = `https://everyayah.com/data/${folder}/${surahStr}${ayahStr}.mp3`;
+      const cacheKey = `${folder}/${surahStr}${ayahStr}`;
 
-      const upstream = await fetch(upstreamUrl);
-      if (!upstream.ok) {
-        res.status(502).json({ error: 'Unable to fetch Quran recitation audio.' });
+      let buffer = audioCache.get(cacheKey);
+      if (!buffer) {
+        const upstreamUrl = `https://everyayah.com/data/${folder}/${surahStr}${ayahStr}.mp3`;
+        const upstream = await fetch(upstreamUrl);
+        if (!upstream.ok) {
+          res.status(502).json({ error: 'Unable to fetch Quran recitation audio.' });
+          return;
+        }
+        const arrayBuf = await upstream.arrayBuffer();
+        buffer = Buffer.from(arrayBuf);
+        cacheAudioClip(cacheKey, buffer);
+      }
+
+      const totalLength = buffer.length;
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+
+      const rangeHeader = req.headers.range;
+      if (rangeHeader && rangeHeader.startsWith('bytes=')) {
+        const [startStr, endStr] = rangeHeader.replace(/^bytes=/, '').split('-');
+        const start = startStr ? Math.max(0, Number.parseInt(startStr, 10)) : 0;
+        const end = endStr
+          ? Math.min(totalLength - 1, Number.parseInt(endStr, 10))
+          : totalLength - 1;
+
+        if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= totalLength) {
+          res.status(416).setHeader('Content-Range', `bytes */${totalLength}`).end();
+          return;
+        }
+
+        const chunk = buffer.subarray(start, end + 1);
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${totalLength}`);
+        res.setHeader('Content-Length', String(chunk.length));
+        res.send(chunk);
         return;
       }
 
-      const arrayBuf = await upstream.arrayBuffer();
-      const buffer = Buffer.from(arrayBuf);
-      res.setHeader('Content-Type', 'audio/mpeg');
-      res.setHeader('Content-Length', String(buffer.length));
-      res.setHeader('Accept-Ranges', 'bytes');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Content-Length', String(totalLength));
       res.status(200).send(buffer);
     } catch (err) {
       console.error('Deen360 /api/quran-audio error:', err);
@@ -151,7 +227,7 @@ async function startServer() {
         ? history
             .filter(
               (item): item is IncomingMessage =>
-                item &&
+                Boolean(item) &&
                 (item.role === 'user' || item.role === 'assistant') &&
                 typeof item.content === 'string' &&
                 item.content.trim().length > 0
@@ -159,41 +235,48 @@ async function startServer() {
             .slice(-8)
         : [];
 
-      const conversationContents = [
-        ...recentHistory.map((item) => ({
-          role: item.role === 'assistant' ? 'model' : 'user',
-          parts: [{ text: item.content.slice(0, 2000) }],
-        })),
-        {
-          role: 'user',
-          parts: [{ text: trimmedMessage }],
-        },
-      ];
+      const conversationContents = buildConversationContents(recentHistory, trimmedMessage);
 
       const langDirective = isBn
-        ? '\nThe user currently has Bengali selected in Deen360; prefer Bengali unless they write entirely in English.'
+        ? '\nThe user currently has Bengali selected in Deen360; prefer clear Bengali unless they write entirely in English.'
         : '\nThe user currently has English selected in Deen360; prefer English unless they write in Bengali.';
 
-      const modelsToTry = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+      const attempts: Array<{ model: string; thinkingLevel: ThinkingLevel; backoffMs: number }> = [
+        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, backoffMs: 0 },
+        { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, backoffMs: 700 },
+        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, backoffMs: 1600 },
+      ];
+
       let replyText = '';
       let lastError: unknown = null;
 
-      for (const modelName of modelsToTry) {
+      for (const attempt of attempts) {
+        if (attempt.backoffMs > 0) {
+          await sleep(attempt.backoffMs);
+        }
         try {
-          const response = await ai.models.generateContent({
-            model: modelName,
-            contents: conversationContents,
-            config: {
-              systemInstruction: SCHOLAR_SYSTEM_INSTRUCTION + langDirective,
-            },
-          });
+          const response = await Promise.race([
+            ai.models.generateContent({
+              model: attempt.model,
+              contents: conversationContents,
+              config: {
+                systemInstruction: SCHOLAR_SYSTEM_INSTRUCTION + langDirective,
+                thinkingConfig: { thinkingLevel: attempt.thinkingLevel },
+              },
+            }),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error('AI_TIMEOUT')), 18_000)
+            ),
+          ]);
           replyText = response.text?.trim() ?? '';
           if (replyText) break;
         } catch (err) {
           lastError = err;
           const { status } = extractErrorStatus(err);
-          console.error(`Deen360 /api/chat model=${modelName} status=${status}:`, (err as Error)?.message);
-          // Retry with secondary active model on 404/503/500; stop immediately on auth errors
+          console.error(
+            `Deen360 /api/chat model=${attempt.model} status=${status}:`,
+            (err as Error)?.message
+          );
           if (status === 400 || status === 401 || status === 403) {
             throw err;
           }
@@ -229,6 +312,15 @@ async function startServer() {
           error: isBn
             ? 'AI সার্ভিসের বর্তমান কোটা শেষ হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন অথবা Settings > Secrets প্যানেলে API key যাচাই করুন।'
             : 'The AI service has reached its rate limit. Please wait a moment and try again.',
+        });
+        return;
+      }
+
+      if (status === 503 || status === 504) {
+        res.status(status).json({
+          error: isBn
+            ? 'AI সার্ভারে এই মুহূর্তে চাপ বেশি থাকায় উত্তর আসতে দেরি হচ্ছে। কয়েক সেকেন্ড পর "আবার চেষ্টা করুন" ট্যাপ করুন।'
+            : 'The AI server is experiencing high demand right now. Please tap Retry in a few seconds.',
         });
         return;
       }

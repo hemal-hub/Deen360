@@ -1,5 +1,13 @@
-import { useEffect, useState } from 'react';
-import { Compass, LocateFixed, MapPin, Navigation } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Compass,
+  Crosshair,
+  Loader2,
+  LocateFixed,
+  MapPin,
+  Navigation,
+  ShieldAlert,
+} from 'lucide-react';
 import { CITY_PRESETS, getText } from '../data/i18n';
 import type { UserPreferences } from '../types';
 import {
@@ -11,9 +19,62 @@ import {
 
 interface QiblaCompassProps {
   preferences: UserPreferences;
+  onUpdatePreferences?: (patch: Partial<UserPreferences>) => void;
 }
 
-export function QiblaCompass({ preferences }: QiblaCompassProps) {
+type SensorStatus =
+  | 'idle'
+  | 'listening'
+  | 'active_true'
+  | 'relative_only'
+  | 'unavailable';
+
+function getCardinalLabel(bearing: number, isBn: boolean): string {
+  const dirsEn = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+  const dirsBn = [
+    'উত্তর',
+    'উত্তর-উত্তর-পূর্ব',
+    'উত্তর-পূর্ব',
+    'পূর্ব-উত্তর-পূর্ব',
+    'পূর্ব',
+    'পূর্ব-দক্ষিণ-পূর্ব',
+    'দক্ষিণ-পূর্ব',
+    'দক্ষিণ-দক্ষিণ-পূর্ব',
+    'দক্ষিণ',
+    'দক্ষিণ-দক্ষিণ-পশ্চিম',
+    'দক্ষিণ-পশ্চিম',
+    'পশ্চিম-দক্ষিণ-পশ্চিম',
+    'পশ্চিম',
+    'পশ্চিম-উত্তর-পশ্চিম',
+    'উত্তর-পশ্চিম',
+    'উত্তর-উত্তর-পশ্চিম',
+  ];
+  const idx = Math.round((((bearing % 360) + 360) % 360) / 22.5) % 16;
+  return isBn ? dirsBn[idx] : dirsEn[idx];
+}
+
+function getScreenOrientationAngle(): number {
+  if (typeof window === 'undefined') return 0;
+  if (window.screen?.orientation && typeof window.screen.orientation.angle === 'number') {
+    return window.screen.orientation.angle;
+  }
+  const legacyOrientation = (window as Window & { orientation?: number }).orientation;
+  return typeof legacyOrientation === 'number' ? legacyOrientation : 0;
+}
+
+function normalizeAngle(deg: number): number {
+  return ((deg % 360) + 360) % 360;
+}
+
+function unwrapAngle(previousContinuous: number, nextTargetDeg: number): number {
+  const currentMod = normalizeAngle(previousContinuous);
+  let delta = normalizeAngle(nextTargetDeg) - currentMod;
+  if (delta > 180) delta -= 360;
+  if (delta < -180) delta += 360;
+  return previousContinuous + delta;
+}
+
+export function QiblaCompass({ preferences, onUpdatePreferences }: QiblaCompassProps) {
   const lang = preferences.language;
   const isBn = lang === 'bn';
   const t = getText(lang);
@@ -29,31 +90,151 @@ export function QiblaCompass({ preferences }: QiblaCompassProps) {
 
   const qiblaBearing = calculateQiblaBearing(lat, lng);
   const distanceKm = calculateDistanceToKaabaKm(lat, lng);
+  const cardinalLabel = getCardinalLabel(qiblaBearing, isBn);
 
-  // Start heading slightly offset so user can experience alignment or click "Snap to Qibla"
   const [heading, setHeading] = useState<number>(0);
+  const [continuousHeading, setContinuousHeading] = useState<number>(0);
   const [sensorActive, setSensorActive] = useState(false);
-  const [sensorNotice, setSensorNotice] = useState<string | null>(null);
+  const [sensorStatus, setSensorStatus] = useState<SensorStatus>('idle');
+  const [locatingGps, setLocatingGps] = useState(false);
+  const [gpsNotice, setGpsNotice] = useState<string | null>(null);
+
+  // Circular exponential smoothing refs to stabilize magnetometer readings without 0/360 jump
+  const smoothSinRef = useRef<number | null>(null);
+  const smoothCosRef = useRef<number | null>(null);
+  const hasTrueNorthEventRef = useRef<boolean>(false);
+  const wasAlignedRef = useRef<boolean>(false);
+
+  const applyHeadingSample = useCallback((rawDeg: number, smooth = true) => {
+    const normalized = normalizeAngle(rawDeg);
+    let finalDeg = normalized;
+
+    if (smooth) {
+      const rad = (normalized * Math.PI) / 180;
+      const alpha = 0.22;
+      if (smoothSinRef.current === null || smoothCosRef.current === null) {
+        smoothSinRef.current = Math.sin(rad);
+        smoothCosRef.current = Math.cos(rad);
+      } else {
+        smoothSinRef.current = smoothSinRef.current * (1 - alpha) + Math.sin(rad) * alpha;
+        smoothCosRef.current = smoothCosRef.current * (1 - alpha) + Math.cos(rad) * alpha;
+      }
+      finalDeg = normalizeAngle(
+        (Math.atan2(smoothSinRef.current, smoothCosRef.current) * 180) / Math.PI
+      );
+    } else {
+      smoothSinRef.current = null;
+      smoothCosRef.current = null;
+    }
+
+    const rounded = Math.round(finalDeg) % 360;
+    setHeading(rounded);
+    setContinuousHeading((prev) => unwrapAngle(prev, finalDeg));
+  }, []);
+
+  // Auto-start true-north compass on Android browsers (which don't require iOS gesture permission)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('DeviceOrientationEvent' in window)) return;
+    const DeviceOrientationAny = window.DeviceOrientationEvent as unknown as {
+      requestPermission?: () => Promise<'granted' | 'denied'>;
+    };
+    if (typeof DeviceOrientationAny?.requestPermission !== 'function') {
+      setSensorActive(true);
+    }
+  }, []);
 
   useEffect(() => {
-    if (!sensorActive) return;
+    if (!sensorActive) {
+      setSensorStatus('idle');
+      hasTrueNorthEventRef.current = false;
+      return;
+    }
 
-    const handleOrientation = (event: DeviceOrientationEvent) => {
-      const webkitHeading = (event as DeviceOrientationEvent & { webkitCompassHeading?: number })
-        .webkitCompassHeading;
+    setSensorStatus('listening');
+    hasTrueNorthEventRef.current = false;
+    smoothSinRef.current = null;
+    smoothCosRef.current = null;
+
+    let sawAnyOrientationEvent = false;
+    let sawOnlyRelativeEvent = false;
+
+    const handleAbsoluteOrientation = (event: DeviceOrientationEvent) => {
+      sawAnyOrientationEvent = true;
+      if (typeof event.alpha !== 'number' || Number.isNaN(event.alpha)) return;
+
+      // On Android Chrome, deviceorientationabsolute gives alpha counter-clockwise from magnetic/true North.
+      // Compass heading clockwise from North = (360 - alpha + screenOrientationAngle) mod 360.
+      const screenAngle = getScreenOrientationAngle();
+      const compassHeading = normalizeAngle(360 - event.alpha + screenAngle);
+      hasTrueNorthEventRef.current = true;
+      setSensorStatus('active_true');
+      applyHeadingSample(compassHeading, true);
+    };
+
+    const handleStandardOrientation = (event: DeviceOrientationEvent) => {
+      sawAnyOrientationEvent = true;
+      // If we already receive deviceorientationabsolute events on Android, ignore relative standard events
+      if (hasTrueNorthEventRef.current) return;
+
+      const webkitHeading = (
+        event as DeviceOrientationEvent & { webkitCompassHeading?: number }
+      ).webkitCompassHeading;
+
+      // iOS Safari provides true magnetic north in webkitCompassHeading
       if (typeof webkitHeading === 'number' && !Number.isNaN(webkitHeading)) {
-        setHeading(Math.round(webkitHeading));
-      } else if (typeof event.alpha === 'number' && !Number.isNaN(event.alpha)) {
-        setHeading(Math.round((360 - event.alpha) % 360));
+        hasTrueNorthEventRef.current = true;
+        setSensorStatus('active_true');
+        applyHeadingSample(webkitHeading, true);
+        return;
+      }
+
+      // Some Android/Chromium builds emit absolute=true on standard deviceorientation
+      if (event.absolute === true && typeof event.alpha === 'number' && !Number.isNaN(event.alpha)) {
+        const screenAngle = getScreenOrientationAngle();
+        const compassHeading = normalizeAngle(360 - event.alpha + screenAngle);
+        hasTrueNorthEventRef.current = true;
+        setSensorStatus('active_true');
+        applyHeadingSample(compassHeading, true);
+        return;
+      }
+
+      // Relative-only event (alpha=0 is arbitrary start direction, NOT North!) -> do NOT mislead user
+      if (typeof event.alpha === 'number' && !Number.isNaN(event.alpha)) {
+        sawOnlyRelativeEvent = true;
+        setSensorStatus('relative_only');
       }
     };
 
-    window.addEventListener('deviceorientation', handleOrientation, true);
-    return () => window.removeEventListener('deviceorientation', handleOrientation, true);
-  }, [sensorActive]);
+    window.addEventListener(
+      'deviceorientationabsolute' as keyof WindowEventMap,
+      handleAbsoluteOrientation as EventListener,
+      true
+    );
+    window.addEventListener('deviceorientation', handleStandardOrientation, true);
+
+    const fallbackTimer = window.setTimeout(() => {
+      if (!hasTrueNorthEventRef.current) {
+        if (sawOnlyRelativeEvent) {
+          setSensorStatus('relative_only');
+        } else if (!sawAnyOrientationEvent) {
+          setSensorStatus('unavailable');
+          setSensorActive(false);
+        }
+      }
+    }, 2500);
+
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      window.removeEventListener(
+        'deviceorientationabsolute' as keyof WindowEventMap,
+        handleAbsoluteOrientation as EventListener,
+        true
+      );
+      window.removeEventListener('deviceorientation', handleStandardOrientation, true);
+    };
+  }, [applyHeadingSample, sensorActive]);
 
   const handleEnableSensor = async () => {
-    setSensorNotice(null);
     const DeviceOrientationAny = window.DeviceOrientationEvent as unknown as {
       requestPermission?: () => Promise<'granted' | 'denied'>;
     };
@@ -66,22 +247,77 @@ export function QiblaCompass({ preferences }: QiblaCompassProps) {
           return;
         }
       } catch {
-        // Fall through to notice
+        // Fall through to unavailable state
       }
-      setSensorNotice(t.qibla.sensorUnavailable);
+      setSensorStatus('unavailable');
       return;
     }
 
     if ('DeviceOrientationEvent' in window) {
       setSensorActive(true);
-      setSensorNotice(t.qibla.sensorUnavailable);
     } else {
-      setSensorNotice(t.qibla.sensorUnavailable);
+      setSensorStatus('unavailable');
     }
+  };
+
+  const handleDetectGps = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsNotice(
+        isBn
+          ? 'এই ব্রাউজারে GPS লোকেশন সাপোর্ট করে না।'
+          : 'GPS geolocation is not supported on this browser.'
+      );
+      return;
+    }
+    setLocatingGps(true);
+    setGpsNotice(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const detectedLat = Number(pos.coords.latitude.toFixed(4));
+        const detectedLng = Number(pos.coords.longitude.toFixed(4));
+        const tzOffsetHours = Number((-new Date().getTimezoneOffset() / 60).toFixed(2));
+        onUpdatePreferences?.({
+          customLocation: {
+            name: isBn
+              ? `জিপিএস অবস্থান (${toBengaliDigits(detectedLat.toFixed(2))}°, ${toBengaliDigits(detectedLng.toFixed(2))}°)`
+              : `GPS (${detectedLat.toFixed(2)}°, ${detectedLng.toFixed(2)}°)`,
+            lat: detectedLat,
+            lng: detectedLng,
+            utcOffsetHours: tzOffsetHours,
+          },
+        });
+        setLocatingGps(false);
+        setGpsNotice(
+          isBn
+            ? 'আপনার সঠিক GPS লোকেশন অনুযায়ী কিবলা কোণ আপডেট হয়েছে।'
+            : 'Qibla bearing updated to your exact GPS coordinates.'
+        );
+      },
+      () => {
+        setLocatingGps(false);
+        setGpsNotice(
+          isBn
+            ? 'GPS অনুমতি পাওয়া যায়নি। ফোনের Location চালু করে আবার চেষ্টা করুন।'
+            : 'Location permission denied. Enable GPS/Location and try again.'
+        );
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+    );
   };
 
   const diff = angularDifferenceDeg(heading, qiblaBearing);
   const isAligned = diff <= 4;
+
+  // Gentle haptic tick when locking onto Qibla with live sensor
+  useEffect(() => {
+    if (sensorStatus === 'active_true' && isAligned && !wasAlignedRef.current) {
+      if (preferences.hapticFeedback && typeof navigator !== 'undefined' && navigator.vibrate) {
+        navigator.vibrate(25);
+      }
+    }
+    wasAlignedRef.current = isAligned;
+  }, [isAligned, preferences.hapticFeedback, sensorStatus]);
+
   // Shortest signed turn direction
   const signedDelta = ((qiblaBearing - heading + 540) % 360) - 180;
   const guidanceText = isAligned
@@ -90,42 +326,73 @@ export function QiblaCompass({ preferences }: QiblaCompassProps) {
       ? t.qibla.turnRight
       : t.qibla.turnLeft;
 
-  const dialRotation = -heading;
-  const qiblaPointerRotation = qiblaBearing - heading;
+  const dialRotation = -continuousHeading;
+  const qiblaPointerRotation = qiblaBearing - continuousHeading;
 
   const fmtNum = (val: number | string) => (isBn ? toBengaliDigits(val) : String(val));
 
   return (
     <div className="space-y-6" data-testid="qibla-compass">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">{t.qibla.title}</h1>
           <p className="mt-1 text-sm text-[var(--d360-text-secondary)]">{t.qibla.subtitle}</p>
         </div>
-        <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--d360-text-secondary)]">
-          <MapPin className="h-3.5 w-3.5 text-[var(--d360-gold)]" />
-          <span>{locationName}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--d360-text-secondary)]">
+            <MapPin className="h-3.5 w-3.5 text-[var(--d360-gold)]" />
+            <span>{locationName}</span>
+          </div>
+          {onUpdatePreferences && (
+            <button
+              type="button"
+              onClick={handleDetectGps}
+              disabled={locatingGps}
+              data-testid="qibla-gps-btn"
+              className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--d360-border)] bg-[var(--d360-surface)] px-3 text-xs font-semibold text-[var(--d360-emerald)] hover:border-[var(--d360-emerald)] transition-colors disabled:opacity-60"
+            >
+              {locatingGps ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Crosshair className="h-3.5 w-3.5" />
+              )}
+              <span>{isBn ? 'সঠিক GPS নিন' : 'Use My GPS'}</span>
+            </button>
+          )}
         </div>
       </div>
+
+      {gpsNotice && (
+        <p className="text-xs text-[var(--d360-emerald)] font-medium">{gpsNotice}</p>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Precision SVG Compass Card */}
         <div className="lg:col-span-7 d360-card rounded-3xl p-6 sm:p-8 flex flex-col items-center space-y-6">
           {/* Status Readout */}
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <Navigation
-              className={`h-4 w-4 ${
-                isAligned ? 'text-[var(--d360-emerald)]' : 'text-[var(--d360-gold)]'
-              }`}
-            />
-            <span
-              className={
-                isAligned ? 'text-[var(--d360-emerald)]' : 'text-[var(--d360-text)]'
-              }
-              data-testid="qibla-guidance"
-            >
-              {guidanceText}
-            </span>
+          <div className="flex flex-col items-center gap-1 text-center">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <Navigation
+                className={`h-4 w-4 ${
+                  isAligned ? 'text-[var(--d360-emerald)]' : 'text-[var(--d360-gold)]'
+                }`}
+              />
+              <span
+                className={
+                  isAligned ? 'text-[var(--d360-emerald)]' : 'text-[var(--d360-text)]'
+                }
+                data-testid="qibla-guidance"
+              >
+                {guidanceText}
+              </span>
+            </div>
+            {sensorStatus === 'active_true' && (
+              <p className="text-[11px] font-medium text-[var(--d360-emerald)]">
+                {isBn
+                  ? 'লাইভ ট্রু-নর্থ কম্পাস সক্রিয় · ফোনটি সমতল রাখুন'
+                  : 'Live True-North Compass Active · Hold phone flat'}
+              </p>
+            )}
           </div>
 
           {/* Interactive Precision Compass SVG */}
@@ -174,7 +441,7 @@ export function QiblaCompass({ preferences }: QiblaCompassProps) {
                 style={{
                   transform: `rotate(${dialRotation}deg)`,
                   transformOrigin: '160px 160px',
-                  transition: 'transform 160ms cubic-bezier(0.16, 1, 0.3, 1)',
+                  transition: 'transform 120ms linear',
                 }}
               >
                 {Array.from({ length: 36 }).map((_, idx) => {
@@ -246,7 +513,7 @@ export function QiblaCompass({ preferences }: QiblaCompassProps) {
                 style={{
                   transform: `rotate(${qiblaPointerRotation}deg)`,
                   transformOrigin: '160px 160px',
-                  transition: 'transform 160ms cubic-bezier(0.16, 1, 0.3, 1)',
+                  transition: 'transform 120ms linear',
                 }}
               >
                 <line
@@ -278,6 +545,24 @@ export function QiblaCompass({ preferences }: QiblaCompassProps) {
             </svg>
           </div>
 
+          {/* Calibration / Sensor Notice */}
+          {sensorStatus === 'relative_only' && (
+            <div className="w-full max-w-sm rounded-2xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs text-[var(--d360-text)] flex items-start gap-2.5">
+              <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+              <p className="leading-relaxed">
+                {isBn
+                  ? `আপনার ফোনের ম্যাগনেটিক কম্পাস সেন্সর সঠিক উত্তর (True North) দিচ্ছে না। ফোনটি ৮ (∞) আকৃতিতে ঘুরিয়ে ক্যালিব্রেট করুন, অথবা নিচের সঠিক কোণ (${fmtNum(qiblaBearing)}° ${cardinalLabel}) দেখে দিক নির্ণয় করুন।`
+                  : `Your device sensor is reporting relative orientation instead of True North. Move your phone in a figure-8 (∞) to calibrate, or use the exact bearing (${qiblaBearing}° ${cardinalLabel}) below.`}
+              </p>
+            </div>
+          )}
+
+          {sensorStatus === 'unavailable' && (
+            <p className="text-center text-xs text-[var(--d360-text-muted)] max-w-sm">
+              {t.qibla.sensorUnavailable}
+            </p>
+          )}
+
           {/* Interactive Dial Controls */}
           <div className="w-full max-w-sm space-y-4">
             <div className="space-y-2">
@@ -295,7 +580,7 @@ export function QiblaCompass({ preferences }: QiblaCompassProps) {
                 value={heading}
                 onChange={(e) => {
                   setSensorActive(false);
-                  setHeading(Number(e.target.value));
+                  applyHeadingSample(Number(e.target.value), false);
                 }}
                 className="w-full accent-[var(--d360-emerald)]"
               />
@@ -306,7 +591,7 @@ export function QiblaCompass({ preferences }: QiblaCompassProps) {
                 type="button"
                 onClick={() => {
                   setSensorActive(false);
-                  setHeading(Math.round(qiblaBearing));
+                  applyHeadingSample(Math.round(qiblaBearing), false);
                 }}
                 className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-[#046A4E] hover:bg-[#035740] px-4 text-xs font-semibold text-white transition-colors"
               >
@@ -319,13 +604,17 @@ export function QiblaCompass({ preferences }: QiblaCompassProps) {
                 className="min-h-[44px] inline-flex items-center gap-2 rounded-xl border border-[var(--d360-border)] bg-[var(--d360-surface)] px-4 text-xs font-semibold text-[var(--d360-text)] hover:border-[var(--d360-emerald)]/60 transition-colors"
               >
                 <LocateFixed className="h-4 w-4 text-[var(--d360-gold)]" />
-                <span>{sensorActive ? t.qibla.sensorActive : t.qibla.enableSensor}</span>
+                <span>
+                  {sensorStatus === 'active_true' ? t.qibla.sensorActive : t.qibla.enableSensor}
+                </span>
               </button>
             </div>
 
-            {sensorNotice && (
-              <p className="text-center text-xs text-[var(--d360-text-muted)]">{sensorNotice}</p>
-            )}
+            <p className="text-center text-[11px] text-[var(--d360-text-muted)]">
+              {isBn
+                ? 'টিপস: নির্ভুল কিবলার জন্য ফোনটি সমতল ধরে ∞ (৮) আকৃতিতে কয়েকবার ঘোরান এবং চুম্বক বা লোহা থেকে দূরে রাখুন।'
+                : 'Tip: Hold your phone flat, move it in a figure-8 (∞) to calibrate, and keep away from metal or magnetic cases.'}
+            </p>
           </div>
         </div>
 
@@ -343,6 +632,7 @@ export function QiblaCompass({ preferences }: QiblaCompassProps) {
                 {fmtNum(qiblaBearing)}°
               </p>
               <p className="mt-1 text-xs text-[var(--d360-text-secondary)]">
+                {cardinalLabel} ·{' '}
                 {isBn ? 'উত্তর দিক থেকে ঘড়ির কাঁটার দিকে' : 'Clockwise from True North'}
               </p>
             </div>
