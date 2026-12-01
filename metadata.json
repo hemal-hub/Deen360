@@ -1,0 +1,6 @@
+{
+  "name": "Deen360",
+  "description": "A refined Islamic companion featuring accurate prayer times, Quran and Hadith readers with Bengali and Arabic typography, Qibla compass, Digital Tasbih, Ramadan dashboard, Hijri calendar, and AI Islamic assistant.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

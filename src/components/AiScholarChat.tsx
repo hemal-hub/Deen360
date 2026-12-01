@@ -1,0 +1,290 @@
+import { useEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import {
+  AlertCircle,
+  Check,
+  Copy,
+  SendHorizontal,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import { getText } from '../data/i18n';
+import { AI_SUGGESTED_PROMPTS } from '../data/ramadanData';
+import type { ChatMessage, Language } from '../types';
+import { Deen360Emblem } from './IslamicMotifs';
+
+interface AiScholarChatProps {
+  language: Language;
+  messages: ChatMessage[];
+  onAppendMessages: (msgs: ChatMessage[]) => void;
+  onClearMessages: () => void;
+}
+
+function renderFormattedText(text: string) {
+  const parts = text.split(/(\*\*[^*]+\*\*|\*[^*\n]+\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return (
+        <em key={idx} className="italic">
+          {part.slice(1, -1)}
+        </em>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
+export function AiScholarChat({
+  language,
+  messages,
+  onAppendMessages,
+  onClearMessages,
+}: AiScholarChatProps) {
+  const t = getText(language);
+  const [input, setInput] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const endRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages.length, loading]);
+
+  const sendPrompt = async (promptText: string) => {
+    const trimmed = promptText.trim();
+    if (!trimmed || loading) return;
+
+    setErrorMsg(null);
+    const userMsg: ChatMessage = {
+      id: `user-${Date.now()}`,
+      role: 'user',
+      content: trimmed,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+
+    onAppendMessages([userMsg]);
+    setInput('');
+    setLoading(true);
+
+    try {
+      const response = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: trimmed,
+          language,
+          history: messages.slice(-8).map((m) => ({ role: m.role, content: m.content })),
+        }),
+      });
+
+      const data = (await response.json()) as { reply?: string; error?: string };
+      if (!response.ok || !data.reply) {
+        setErrorMsg(
+          data.error ||
+            (language === 'bn'
+              ? 'এই মুহূর্তে উত্তর পাওয়া যায়নি। অনুগ্রহ করে পরে আবার চেষ্টা করুন।'
+              : 'Unable to receive a response right now. Please try again shortly.')
+        );
+        return;
+      }
+
+      const assistantMsg: ChatMessage = {
+        id: `assistant-${Date.now()}`,
+        role: 'assistant',
+        content: data.reply,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
+      onAppendMessages([assistantMsg]);
+    } catch {
+      setErrorMsg(
+        language === 'bn'
+          ? 'সার্ভারের সাথে সংযোগ বিচ্ছিন্ন হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।'
+          : 'Network error while reaching the AI assistant. Please try again.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    void sendPrompt(input);
+  };
+
+  const handleCopy = (msg: ChatMessage) => {
+    navigator.clipboard?.writeText(msg.content).catch(() => {});
+    setCopiedId(msg.id);
+    window.setTimeout(() => setCopiedId(null), 1600);
+  };
+
+  const suggestions = AI_SUGGESTED_PROMPTS[language];
+
+  return (
+    <div className="flex flex-col h-[calc(100dvh-10rem)] lg:h-[calc(100dvh-4.5rem)] max-h-[860px]" data-testid="ai-scholar-chat">
+      {/* Header */}
+      <div className="flex items-start justify-between gap-4 pb-4 border-b border-[var(--d360-border)]">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">{t.ai.title}</h1>
+          <p className="mt-1 text-sm text-[var(--d360-text-secondary)]">{t.ai.subtitle}</p>
+        </div>
+        {messages.length > 0 && (
+          <button
+            type="button"
+            onClick={onClearMessages}
+            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--d360-border)] bg-[var(--d360-surface)] px-3.5 text-xs font-medium text-[var(--d360-text-secondary)] hover:text-red-600 dark:hover:text-red-400 transition-colors shrink-0"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>{t.ai.clear}</span>
+          </button>
+        )}
+      </div>
+
+      {/* Scholarly Adab Notice */}
+      <p className="py-3 text-xs text-[var(--d360-text-muted)] border-b border-[var(--d360-border-subtle)]">
+        {t.ai.disclaimer}
+      </p>
+
+      {/* Conversation Stream */}
+      <div className="flex-1 overflow-y-auto py-5 space-y-5 pr-1">
+        {messages.length === 0 ? (
+          <div className="max-w-2xl mx-auto py-6 space-y-6">
+            <div className="flex flex-col items-center text-center space-y-3">
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--d360-emerald-soft)]">
+                <Deen360Emblem className="h-9 w-9" />
+              </div>
+              <p className="font-arabic text-2xl text-[var(--d360-gold)]">
+                رَبِّ زِدْنِي عِلْمًا
+              </p>
+              <p className="text-sm text-[var(--d360-text-secondary)]">
+                {language === 'bn'
+                  ? '“হে আমার প্রতিপালক, আমার জ্ঞান বৃদ্ধি করে দিন।” — সূরা ত্বহা ২০:১১৪'
+                  : '“My Lord, increase me in knowledge.” — Surah Ta-Ha 20:114'}
+              </p>
+            </div>
+
+            <div className="space-y-2.5">
+              <p className="text-xs font-semibold text-[var(--d360-text-muted)]">
+                {t.ai.suggestedTitle}
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {suggestions.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => void sendPrompt(q)}
+                    className="d360-card min-h-[56px] rounded-2xl p-4 text-left text-sm text-[var(--d360-text)] hover:border-[var(--d360-emerald)]/60 transition-colors flex items-start gap-2.5"
+                  >
+                    <Sparkles className="h-4 w-4 shrink-0 text-[var(--d360-gold)] mt-0.5" />
+                    <span className="leading-snug">{q}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : (
+          messages.map((msg) => {
+            const isUser = msg.role === 'user';
+            return (
+              <div
+                key={msg.id}
+                className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}
+              >
+                <div
+                  className={`max-w-[88%] sm:max-w-[78%] rounded-2xl px-4 py-3.5 sm:px-5 sm:py-4 space-y-2 ${
+                    isUser
+                      ? 'bg-[#046A4E] text-white'
+                      : 'd360-card text-[var(--d360-text)]'
+                  }`}
+                >
+                  <div className="whitespace-pre-wrap text-sm sm:text-[15px] leading-relaxed">
+                    {isUser ? msg.content : renderFormattedText(msg.content)}
+                  </div>
+                  <div
+                    className={`flex items-center justify-between gap-4 pt-1 text-[11px] ${
+                      isUser ? 'text-emerald-100/80' : 'text-[var(--d360-text-muted)]'
+                    }`}
+                  >
+                    <span className="font-mono-tabular">{msg.timestamp}</span>
+                    {!isUser && (
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(msg)}
+                        className="inline-flex items-center gap-1 hover:text-[var(--d360-emerald)] transition-colors"
+                      >
+                        {copiedId === msg.id ? (
+                          <>
+                            <Check className="h-3 w-3" />
+                            <span>{t.quran.copied}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" />
+                            <span>{t.quran.copy}</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+
+        {loading && (
+          <div className="flex justify-start" aria-live="polite">
+            <div className="d360-card rounded-2xl px-5 py-3.5 flex items-center gap-3 text-sm text-[var(--d360-text-secondary)]">
+              <div className="h-4 w-4 animate-spin rounded-full border-2 border-[var(--d360-emerald)] border-t-transparent" />
+              <span>{t.ai.thinking}</span>
+            </div>
+          </div>
+        )}
+
+        {errorMsg && (
+          <div
+            role="alert"
+            className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-[var(--d360-text)] flex items-start gap-2.5"
+          >
+            <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        <div ref={endRef} />
+      </div>
+
+      {/* Composer */}
+      <form
+        onSubmit={handleSubmit}
+        className="pt-3 border-t border-[var(--d360-border)] flex items-center gap-2.5"
+      >
+        <input
+          type="text"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          placeholder={t.ai.placeholder}
+          aria-label={t.ai.placeholder}
+          disabled={loading}
+          className="flex-1 min-h-[48px] rounded-xl border border-[var(--d360-border)] bg-[var(--d360-surface)] px-4 text-sm text-[var(--d360-text)] placeholder:text-[var(--d360-text-muted)] disabled:opacity-60"
+        />
+        <button
+          type="submit"
+          disabled={loading || !input.trim()}
+          aria-label={t.ai.send}
+          className="min-h-[48px] min-w-[48px] sm:px-5 inline-flex items-center justify-center gap-2 rounded-xl bg-[#046A4E] hover:bg-[#035740] text-sm font-semibold text-white disabled:opacity-45 transition-colors"
+        >
+          <SendHorizontal className="h-4 w-4" />
+          <span className="hidden sm:inline">{t.ai.send}</span>
+        </button>
+      </form>
+    </div>
+  );
+}
