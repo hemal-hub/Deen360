@@ -17,6 +17,7 @@ import {
 import { getText } from '../data/i18n';
 import type { AppRoute, Language, ThemeMode } from '../types';
 import { Deen360Emblem } from './IslamicMotifs';
+import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 
 interface AppShellProps {
   activeRoute: AppRoute;
@@ -150,6 +151,7 @@ export function AppShell({
 
         {/* Bottom Sidebar Account & Quick Preferences */}
         <div className="pt-4 border-t border-[var(--d360-border-subtle)] space-y-2">
+          <PWAInstallButton language={language} variant="sidebar" />
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -293,6 +295,7 @@ export function AppShell({
           </div>
         </nav>
       </div>
+      <OfflineIndicator language={language} />
     </div>
   );
 }

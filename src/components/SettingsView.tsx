@@ -8,6 +8,7 @@ import type {
   ThemeMode,
   UserPreferences,
 } from '../types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsViewProps {
   preferences: UserPreferences;
@@ -309,6 +310,7 @@ export function SettingsView({
       <section className="d360-card rounded-3xl p-5 sm:p-6 space-y-4">
         <h2 className="text-base font-semibold">{t.settings.appControls}</h2>
         <div className="flex flex-wrap items-center gap-3">
+          <PWAInstallButton language={lang} variant="settings" />
           <button
             type="button"
             onClick={onReplayOnboarding}
