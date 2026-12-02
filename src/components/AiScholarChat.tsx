@@ -22,7 +22,8 @@ interface AiScholarChatProps {
 }
 
 function renderFormattedText(text: string) {
-  const parts = text.split(/(\*\*[^*]+\*\*|\*[^*\n]+\*)/g);
+  const safeText = typeof text === 'string' ? text : '';
+  const parts = safeText.split(/(\*\*[^*]+\*\*|\*[^*\n]+\*)/g);
   return parts.map((part, idx) => {
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
@@ -54,11 +55,16 @@ export function AiScholarChat({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const endRef = useRef<HTMLDivElement | null>(null);
+  const streamRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, loading]);
+    const el = streamRef.current;
+    if (!el) return;
+    el.scrollTo({
+      top: el.scrollHeight,
+      behavior: messages.length > 1 ? 'smooth' : 'auto',
+    });
+  }, [messages.length, loading, errorMsg]);
 
   const sendPrompt = async (promptText: string, options?: { isRetry?: boolean }) => {
     const trimmed = promptText.trim();
@@ -144,20 +150,41 @@ export function AiScholarChat({
         ) {
           setErrorMsg(
             language === 'bn'
-              ? 'সেশন মেয়াদ শেষ হয়েছে বা লগইন প্রয়োজন। অনুগ্রহ করে ব্রাউজারে অ্যাপটি খুলে আবার চেষ্টা করুন।'
-              : 'Your session expired or requires sign-in. Please reopen the app in your browser and try again.'
+              ? 'সেশন মেয়াদ শেষ হয়েছে বা প্রাইভেট লিংকে লগইন প্রয়োজন। পাবলিক Deploy লিংক অথবা ব্রাউজার থেকে অ্যাপটি খুলে আবার চেষ্টা করুন।'
+              : 'Your session expired or requires sign-in on this link. Please open the public deployed URL or reopen in your browser and try again.'
           );
         } else if (response.status === 404 || response.status === 405) {
           setErrorMsg(
             language === 'bn'
-              ? 'AI ব্যাকএন্ড সার্ভার পাওয়া যায়নি। অনুগ্রহ করে অ্যাপটি পুনরায় Deploy করে ব্যবহার করুন।'
+              ? 'AI ব্যাকএন্ড সার্ভার পাওয়া যায়নি। অ্যাপটি ফুল-স্ট্যাক হিসেবে পুনরায় Deploy করে ব্যবহার করুন।'
               : 'The AI backend endpoint is unavailable on this host. Please redeploy the full-stack app.'
           );
         } else {
+          // Check /api/health to distinguish missing GEMINI_API_KEY vs busy upstream
+          let diagnosedMsg: string | null = null;
+          try {
+            const healthRes = await fetch('/api/health', {
+              credentials: 'include',
+              cache: 'no-store',
+            });
+            const healthText = await healthRes.text();
+            if (healthRes.ok && healthText.trim().startsWith('{')) {
+              const healthJson = JSON.parse(healthText) as { aiConfigured?: boolean };
+              if (healthJson.aiConfigured === false) {
+                diagnosedMsg =
+                  language === 'bn'
+                    ? 'ডিপ্লয় করা সার্ভারে GEMINI_API_KEY সেট করা নেই। Settings > Secrets প্যানেলে API key যুক্ত করে পুনরায় Deploy করুন।'
+                    : 'GEMINI_API_KEY is not configured on the deployed server. Add it in Settings > Secrets and redeploy.';
+              }
+            }
+          } catch {
+            // Fall back to default message below
+          }
           setErrorMsg(
-            language === 'bn'
-              ? 'সার্ভার সাময়িকভাবে ব্যস্ত আছে। কয়েক সেকেন্ড পর "আবার চেষ্টা করুন" ট্যাপ করুন।'
-              : 'The AI server is temporarily busy. Please tap Retry in a few seconds.'
+            diagnosedMsg ??
+              (language === 'bn'
+                ? 'সার্ভার সাময়িকভাবে ব্যস্ত আছে। কয়েক সেকেন্ড পর "আবার চেষ্টা করুন" ট্যাপ করুন।'
+                : 'The AI server is temporarily busy. Please tap Retry in a few seconds.')
           );
         }
         return;
@@ -207,12 +234,15 @@ export function AiScholarChat({
   const suggestions = AI_SUGGESTED_PROMPTS[language];
 
   return (
-    <div className="flex flex-col h-[calc(100dvh-10rem)] lg:h-[calc(100dvh-4.5rem)] max-h-[860px]" data-testid="ai-scholar-chat">
+    <div
+      className="flex flex-col h-[calc(100svh-9.75rem)] min-h-[380px] lg:h-[calc(100svh-4.5rem)] max-h-[860px]"
+      data-testid="ai-scholar-chat"
+    >
       {/* Header */}
-      <div className="flex items-start justify-between gap-4 pb-4 border-b border-[var(--d360-border)]">
+      <div className="shrink-0 flex items-start justify-between gap-4 pb-3 border-b border-[var(--d360-border)]">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">{t.ai.title}</h1>
-          <p className="mt-1 text-sm text-[var(--d360-text-secondary)]">{t.ai.subtitle}</p>
+          <h1 className="text-xl sm:text-3xl font-bold tracking-tight">{t.ai.title}</h1>
+          <p className="mt-1 text-xs sm:text-sm text-[var(--d360-text-secondary)]">{t.ai.subtitle}</p>
         </div>
         {messages.length > 0 && (
           <button
@@ -227,12 +257,15 @@ export function AiScholarChat({
       </div>
 
       {/* Scholarly Adab Notice */}
-      <p className="py-3 text-xs text-[var(--d360-text-muted)] border-b border-[var(--d360-border-subtle)]">
+      <p className="shrink-0 py-2 text-xs text-[var(--d360-text-muted)] border-b border-[var(--d360-border-subtle)]">
         {t.ai.disclaimer}
       </p>
 
       {/* Conversation Stream */}
-      <div className="flex-1 overflow-y-auto py-5 space-y-5 pr-1">
+      <div
+        ref={streamRef}
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain py-4 space-y-4 pr-1"
+      >
         {messages.length === 0 ? (
           <div className="max-w-2xl mx-auto py-6 space-y-6">
             <div className="flex flex-col items-center text-center space-y-3">
@@ -350,13 +383,12 @@ export function AiScholarChat({
           </div>
         )}
 
-        <div ref={endRef} />
       </div>
 
       {/* Composer */}
       <form
         onSubmit={handleSubmit}
-        className="pt-3 border-t border-[var(--d360-border)] flex items-center gap-2.5"
+        className="shrink-0 pt-3 border-t border-[var(--d360-border)] flex items-center gap-2.5"
       >
         <input
           type="text"
@@ -364,8 +396,10 @@ export function AiScholarChat({
           onChange={(e) => setInput(e.target.value)}
           placeholder={t.ai.placeholder}
           aria-label={t.ai.placeholder}
-          disabled={loading}
-          className="flex-1 min-h-[48px] rounded-xl border border-[var(--d360-border)] bg-[var(--d360-surface)] px-4 text-sm text-[var(--d360-text)] placeholder:text-[var(--d360-text-muted)] disabled:opacity-60"
+          readOnly={loading}
+          aria-busy={loading}
+          enterKeyHint="send"
+          className="flex-1 min-h-[48px] rounded-xl border border-[var(--d360-border)] bg-[var(--d360-surface)] px-4 text-sm text-[var(--d360-text)] placeholder:text-[var(--d360-text-muted)] read-only:opacity-65"
         />
         <button
           type="submit"

@@ -17,6 +17,7 @@ import {
 import { AiScholarChat } from './components/AiScholarChat';
 import { AppShell } from './components/AppShell';
 import { DigitalTasbih } from './components/DigitalTasbih';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { HadithReader } from './components/HadithReader';
 import { HomeDashboard } from './components/HomeDashboard';
 import { IslamicCalendar } from './components/IslamicCalendar';
@@ -163,7 +164,8 @@ export default function App() {
       onToggleLanguage={handleToggleLanguage}
       displayName={preferences.displayName}
     >
-      <AnimatePresence mode="wait">
+      <ErrorBoundary language={preferences.language} resetKey={activeRoute}>
+        <AnimatePresence mode="wait">
         <motion.div
           key={activeRoute}
           initial={preferences.reducedMotion ? false : { opacity: 0, y: 6 }}
@@ -271,7 +273,8 @@ export default function App() {
             />
           )}
         </motion.div>
-      </AnimatePresence>
+        </AnimatePresence>
+      </ErrorBoundary>
     </AppShell>
   );
 }

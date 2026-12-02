@@ -80,7 +80,7 @@ export function AppShell({
         : t.settings.amoled;
 
   return (
-    <div className="min-h-dvh flex bg-[var(--d360-bg)] text-[var(--d360-text)]">
+    <div className="min-h-svh flex bg-[var(--d360-bg)] text-[var(--d360-text)]">
       {/* Desktop Sanctuary Sidebar */}
       <aside className="hidden lg:flex lg:w-64 xl:w-72 shrink-0 flex-col justify-between border-r border-[var(--d360-border)] bg-[var(--d360-surface)] px-5 py-6 sticky top-0 h-dvh">
         <div className="space-y-8 overflow-y-auto pr-1">

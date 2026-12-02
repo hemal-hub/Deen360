@@ -81,8 +81,8 @@
   body {
     background-color: var(--d360-bg);
     color: var(--d360-text);
-    min-height: 100dvh;
-    overflow-x: hidden;
+    min-height: 100svh;
+    overflow-x: clip;
   }
 
   button,
