@@ -25,8 +25,8 @@ export default defineConfig(() => {
           short_name: 'Deen360',
           description:
             'A refined Islamic companion featuring accurate prayer times, Quran and Hadith readers with Bengali and Arabic typography, Qibla compass, Digital Tasbih, Ramadan dashboard, Hijri calendar, and AI Islamic assistant.',
-          theme_color: '#046A4E',
-          background_color: '#03261D',
+          theme_color: '#064E3B',
+          background_color: '#071C18',
           display: 'standalone',
           orientation: 'portrait',
           start_url: '/',
@@ -93,8 +93,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
-          type: 'module',
+          enabled: false,
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like
@@ -117,9 +116,21 @@ export default defineConfig(() => {
       },
     ],
     resolve: {
+      dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(__dirname, '.'),
       },
+    },
+    optimizeDeps: {
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'lucide-react',
+        'motion/react',
+      ],
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.

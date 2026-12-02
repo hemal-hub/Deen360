@@ -22,6 +22,23 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('Deen360 view error:', error, info.componentStack);
+    const msg = error?.message || '';
+    const isStaleBundle =
+      msg.includes("reading 'useState'") ||
+      msg.includes("reading 'useEffect'") ||
+      msg.includes('Failed to fetch dynamically imported module') ||
+      msg.includes('Importing a module script failed');
+    if (isStaleBundle && typeof window !== 'undefined') {
+      try {
+        const key = 'deen360_chunk_reload_once';
+        if (!window.sessionStorage.getItem(key)) {
+          window.sessionStorage.setItem(key, '1');
+          window.location.reload();
+        }
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
   }
 
   componentDidUpdate(prevProps: ErrorBoundaryProps) {

@@ -95,7 +95,8 @@ export function calculatePrayerTimes(
   lng: number,
   utcOffsetHours: number,
   method: CalculationMethodId,
-  madhhab: AsrMadhhab
+  madhhab: AsrMadhhab,
+  offsets?: Partial<Record<PrayerKey, number>>
 ): PrayerScheduleItem[] {
   const jd = julianDate(date.getFullYear(), date.getMonth() + 1, date.getDate()) - lng / (15 * 24);
   const { declination, equationOfTime } = sunPosition(jd + 0.5);
@@ -129,7 +130,8 @@ export function calculatePrayerTimes(
   ];
 
   return raw.map((item) => {
-    const mins = Math.round(fixHour(item.hours) * 60);
+    const manualAdjust = Math.max(-30, Math.min(30, Math.round(offsets?.[item.key] ?? 0)));
+    const mins = ((Math.round(fixHour(item.hours) * 60) + manualAdjust) % 1440 + 1440) % 1440;
     return {
       key: item.key,
       timeMinutes: mins,
@@ -138,6 +140,56 @@ export function calculatePrayerTimes(
       isObligatory: item.isObligatory,
     };
   });
+}
+
+/**
+ * Estimates Tahajjud (Last Third of the Night) between Maghrib and next day's Fajr.
+ */
+export function calculateTahajjudWindow(
+  schedule: PrayerScheduleItem[]
+): {
+  startMinutes: number;
+  endMinutes: number;
+  start12h: string;
+  start24h: string;
+  end12h: string;
+  end24h: string;
+} {
+  const maghrib = schedule.find((p) => p.key === 'maghrib')?.timeMinutes ?? 18 * 60;
+  const fajr = schedule.find((p) => p.key === 'fajr')?.timeMinutes ?? 5 * 60;
+  const nightDuration = 1440 - maghrib + fajr;
+  const lastThirdStart = (maghrib + Math.round((nightDuration * 2) / 3)) % 1440;
+  return {
+    startMinutes: lastThirdStart,
+    endMinutes: fajr,
+    start12h: formatMinutes12h(lastThirdStart),
+    start24h: formatMinutes24h(lastThirdStart),
+    end12h: formatMinutes12h(fajr),
+    end24h: formatMinutes24h(fajr),
+  };
+}
+
+export function calculateMonthlyPrayerTimes(
+  year: number,
+  monthIndex: number, // 0..11
+  lat: number,
+  lng: number,
+  utcOffsetHours: number,
+  method: CalculationMethodId,
+  madhhab: AsrMadhhab,
+  offsets?: Partial<Record<PrayerKey, number>>
+): Array<{ date: Date; day: number; schedule: PrayerScheduleItem[] }> {
+  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+  const rows: Array<{ date: Date; day: number; schedule: PrayerScheduleItem[] }> = [];
+  for (let d = 1; d <= daysInMonth; d++) {
+    const date = new Date(year, monthIndex, d);
+    rows.push({
+      date,
+      day: d,
+      schedule: calculatePrayerTimes(date, lat, lng, utcOffsetHours, method, madhhab, offsets),
+    });
+  }
+  return rows;
 }
 
 export function getNextPrayerInfo(
@@ -257,6 +309,137 @@ export function gregorianToHijri(date: Date, offsetDays = 0): HijriDate {
   return { year: hYear, month: hMonth, day: hDay };
 }
 
+const BENGALI_MONTHS = [
+  { bn: 'বৈশাখ', en: 'Boishakh' },
+  { bn: 'জ্যৈষ্ঠ', en: 'Joishtho' },
+  { bn: 'আষাঢ়', en: 'Asharh' },
+  { bn: 'শ্রাবণ', en: 'Srabon' },
+  { bn: 'ভাদ্র', en: 'Bhadro' },
+  { bn: 'আশ্বিন', en: 'Ashwin' },
+  { bn: 'কার্তিক', en: 'Kartik' },
+  { bn: 'অগ্রহায়ণ', en: 'Agrahayan' },
+  { bn: 'পৌষ', en: 'Poush' },
+  { bn: 'মাঘ', en: 'Magh' },
+  { bn: 'ফাল্গুন', en: 'Falgun' },
+  { bn: 'চৈত্র', en: 'Chaitra' },
+];
+
+function isGregorianLeapYear(year: number): boolean {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+/**
+ * Bangladesh Bangla Academy Revised Calendar (2019 reform):
+ * Boishakh 1 = April 14; first 6 months = 31 days; Kartik-Magh & Chaitra = 30 days;
+ * Falgun = 29 days (30 in Gregorian leap years).
+ */
+export function gregorianToBengaliDate(date: Date): {
+  year: number;
+  monthIndex: number;
+  monthBn: string;
+  monthEn: string;
+  day: number;
+} {
+  const gYear = date.getFullYear();
+  const currentMid = new Date(Date.UTC(gYear, date.getMonth(), date.getDate()));
+  const pohelaBoishakhThisYear = new Date(Date.UTC(gYear, 3, 14)); // April 14
+
+  const startYear = currentMid >= pohelaBoishakhThisYear ? gYear : gYear - 1;
+  const bengaliYear = startYear - 593;
+  const pohelaBoishakh = new Date(Date.UTC(startYear, 3, 14));
+  let daysElapsed = Math.floor((currentMid.getTime() - pohelaBoishakh.getTime()) / 86_400_000);
+
+  const falgunDays = isGregorianLeapYear(startYear + 1) ? 30 : 29;
+  const monthLengths = [31, 31, 31, 31, 31, 31, 30, 30, 30, 30, falgunDays, 30];
+
+  let monthIndex = 0;
+  while (monthIndex < 11 && daysElapsed >= monthLengths[monthIndex]) {
+    daysElapsed -= monthLengths[monthIndex];
+    monthIndex++;
+  }
+
+  return {
+    year: bengaliYear,
+    monthIndex,
+    monthBn: BENGALI_MONTHS[monthIndex].bn,
+    monthEn: BENGALI_MONTHS[monthIndex].en,
+    day: daysElapsed + 1,
+  };
+}
+
+// Verified classical Nisab weights: 87.48g gold (7.5 tola) / 612.36g silver (52.5 tola)
+export const GOLD_NISAB_GRAMS = 87.48;
+export const SILVER_NISAB_GRAMS = 612.36;
+
+export function calculateZakat(input: {
+  cashAndBank: number;
+  goldGrams: number;
+  goldPricePerGram: number;
+  silverGrams: number;
+  silverPricePerGram: number;
+  investmentsAndBusiness: number;
+  receivables: number;
+  shortTermDebts: number;
+  nisabStandard: 'silver' | 'gold';
+}): {
+  grossZakatableAssets: number;
+  deductibleDebts: number;
+  netZakatableWealth: number;
+  nisabThreshold: number;
+  isEligible: boolean;
+  zakatPayable: number;
+} {
+  const safe = (n: number) => (Number.isFinite(n) && n > 0 ? n : 0);
+  const goldValue = safe(input.goldGrams) * safe(input.goldPricePerGram);
+  const silverValue = safe(input.silverGrams) * safe(input.silverPricePerGram);
+  const grossZakatableAssets =
+    safe(input.cashAndBank) +
+    goldValue +
+    silverValue +
+    safe(input.investmentsAndBusiness) +
+    safe(input.receivables);
+  const deductibleDebts = safe(input.shortTermDebts);
+  const netZakatableWealth = Math.max(0, grossZakatableAssets - deductibleDebts);
+
+  const nisabThreshold =
+    input.nisabStandard === 'gold'
+      ? GOLD_NISAB_GRAMS * safe(input.goldPricePerGram)
+      : SILVER_NISAB_GRAMS * safe(input.silverPricePerGram);
+
+  const isEligible = nisabThreshold > 0 && netZakatableWealth >= nisabThreshold;
+  const zakatPayable = isEligible ? Math.round(netZakatableWealth * 0.025 * 100) / 100 : 0;
+
+  return {
+    grossZakatableAssets: Math.round(grossZakatableAssets * 100) / 100,
+    deductibleDebts: Math.round(deductibleDebts * 100) / 100,
+    netZakatableWealth: Math.round(netZakatableWealth * 100) / 100,
+    nisabThreshold: Math.round(nisabThreshold * 100) / 100,
+    isEligible,
+    zakatPayable,
+  };
+}
+
+export function calculateFitra(familyMembers: number, ratePerPerson: number): number {
+  const members = Math.max(0, Math.floor(Number.isFinite(familyMembers) ? familyMembers : 0));
+  const rate = Number.isFinite(ratePerPerson) && ratePerPerson > 0 ? ratePerPerson : 0;
+  return Math.round(members * rate * 100) / 100;
+}
+
+export function calculateKhatamPlan(completedJuzCount: number, targetDays: number): {
+  remainingJuz: number;
+  juzPerDay: number;
+  pagesPerDay: number;
+  percentComplete: number;
+} {
+  const done = Math.max(0, Math.min(30, Math.floor(completedJuzCount)));
+  const days = Math.max(1, Math.min(365, Math.floor(targetDays)));
+  const remainingJuz = 30 - done;
+  const juzPerDay = Number((remainingJuz / days).toFixed(2));
+  const pagesPerDay = Math.ceil((remainingJuz * 20) / days);
+  const percentComplete = Math.round((done / 30) * 100);
+  return { remainingJuz, juzPerDay, pagesPerDay, percentComplete };
+}
+
 export function getDateKey(date: Date): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -300,4 +483,46 @@ export function incrementTasbihState(
 export function toBengaliDigits(input: string | number): string {
   const map = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
   return String(input).replace(/\d/g, (d) => map[Number(d)] ?? d);
+}
+
+export function toArabicIndicDigits(input: string | number): string {
+  const map = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+  return String(input).replace(/\d/g, (d) => map[Number(d)] ?? d);
+}
+
+export function haversineDistanceKm(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number
+): number {
+  const R = 6371;
+  const dLat = (lat2 - lat1) * DEG2RAD;
+  const dLng = (lng2 - lng1) * DEG2RAD;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1 * DEG2RAD) *
+      Math.cos(lat2 * DEG2RAD) *
+      Math.sin(dLng / 2) *
+      Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export function findNearestCity<T extends { lat: number; lng: number }>(
+  lat: number,
+  lng: number,
+  cities: T[],
+  maxDistanceKm = 90
+): { city: T; distanceKm: number } | null {
+  let best: T | null = null;
+  let bestDist = Infinity;
+  for (const c of cities) {
+    const d = haversineDistanceKm(lat, lng, c.lat, c.lng);
+    if (d < bestDist) {
+      bestDist = d;
+      best = c;
+    }
+  }
+  if (!best || bestDist > maxDistanceKm) return null;
+  return { city: best, distanceKm: Math.round(bestDist * 10) / 10 };
 }

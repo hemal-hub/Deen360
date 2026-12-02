@@ -3,36 +3,116 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { CITY_PRESETS } from './data/i18n';
 import { useDeenStore } from './store/useDeenStore';
 import type { AppRoute, ThemeMode } from './types';
 import {
   calculatePrayerTimes,
+  findNearestCity,
   getDateKey,
   getNextPrayerInfo,
   gregorianToHijri,
 } from './utils/islamicMath';
-import { AiScholarChat } from './components/AiScholarChat';
+import { QuranAudioProvider } from './context/QuranAudioContext';
 import { AppShell } from './components/AppShell';
-import { DigitalTasbih } from './components/DigitalTasbih';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { HadithReader } from './components/HadithReader';
 import { HomeDashboard } from './components/HomeDashboard';
-import { IslamicCalendar } from './components/IslamicCalendar';
 import { OnboardingFlow } from './components/OnboardingFlow';
-import { ProfileView } from './components/ProfileView';
-import { QiblaCompass } from './components/QiblaCompass';
-import { QuranReader } from './components/QuranReader';
-import { RamadanDashboard } from './components/RamadanDashboard';
-import { SettingsView } from './components/SettingsView';
+import { QuranMiniPlayer } from './components/QuranMiniPlayer';
 import { SplashScreen } from './components/SplashScreen';
-import { ToolsHub } from './components/ToolsHub';
+
+// Route-level code splitting for fast initial bundle load
+const QuranReader = lazy(() =>
+  import('./components/QuranReader').then((m) => ({ default: m.QuranReader }))
+);
+const HadithReader = lazy(() =>
+  import('./components/HadithReader').then((m) => ({ default: m.HadithReader }))
+);
+const AiScholarChat = lazy(() =>
+  import('./components/AiScholarChat').then((m) => ({ default: m.AiScholarChat }))
+);
+const ToolsHub = lazy(() =>
+  import('./components/ToolsHub').then((m) => ({ default: m.ToolsHub }))
+);
+const QiblaCompass = lazy(() =>
+  import('./components/QiblaCompass').then((m) => ({ default: m.QiblaCompass }))
+);
+const DigitalTasbih = lazy(() =>
+  import('./components/DigitalTasbih').then((m) => ({ default: m.DigitalTasbih }))
+);
+const RamadanDashboard = lazy(() =>
+  import('./components/RamadanDashboard').then((m) => ({ default: m.RamadanDashboard }))
+);
+const IslamicCalendar = lazy(() =>
+  import('./components/IslamicCalendar').then((m) => ({ default: m.IslamicCalendar }))
+);
+const ZakatCalculator = lazy(() =>
+  import('./components/ZakatCalculator').then((m) => ({ default: m.ZakatCalculator }))
+);
+const DuaLibrary = lazy(() =>
+  import('./components/DuaLibrary').then((m) => ({ default: m.DuaLibrary }))
+);
+const AsmaulHusnaView = lazy(() =>
+  import('./components/AsmaulHusnaView').then((m) => ({ default: m.AsmaulHusnaView }))
+);
+const WorshipGuidesView = lazy(() =>
+  import('./components/WorshipGuidesView').then((m) => ({ default: m.WorshipGuidesView }))
+);
+const ProfileView = lazy(() =>
+  import('./components/ProfileView').then((m) => ({ default: m.ProfileView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const AdminDashboard = lazy(() =>
+  import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
+);
+
+const ROUTE_TITLES: Record<AppRoute, { en: string; bn: string; private?: boolean }> = {
+  home: { en: 'Deen360 — Islamic Prayer, Quran, Hadith & Spiritual Companion', bn: 'Deen360 — নামাজ, আল-কুরআন, হাদিস ও ইসলামিক সহায়ক' },
+  quran: { en: 'Al-Quran (114 Surahs & 30 Juz) — Deen360', bn: 'আল-কুরআন (১১৪ সূরা ও ৩০ পারা) — Deen360' },
+  hadith: { en: 'Authentic Hadith Library — Deen360', bn: 'সহীহ হাদিস সংগ্রহ — Deen360' },
+  ai: { en: 'Deen AI Scholar Assistant — Deen360', bn: 'দ্বীন AI ইসলামিক সহায়ক — Deen360', private: true },
+  tools: { en: 'Islamic Companion Tools — Deen360', bn: 'ইসলামিক টুলস — Deen360' },
+  qibla: { en: 'Qibla Compass — Deen360', bn: 'কিবলা কম্পাস — Deen360' },
+  tasbih: { en: 'Digital Tasbih — Deen360', bn: 'ডিজিটাল তাসবিহ — Deen360' },
+  ramadan: { en: 'Ramadan Sanctuary — Deen360', bn: 'রমজান ড্যাশবোর্ড — Deen360' },
+  calendar: { en: 'Hijri Calendar & Monthly Prayer Timetable — Deen360', bn: 'হিজরি ক্যালেন্ডার ও মাসিক নামাজের সময়সূচি — Deen360' },
+  zakat: { en: 'Zakat & Fitra Calculator — Deen360', bn: 'যাকাত ও ফিতরা ক্যালকুলেটর — Deen360' },
+  duas: { en: 'Authentic Masnoon Duas — Deen360', bn: 'মাসনূন দোয়া সম্ভার — Deen360' },
+  asmaul: { en: 'Asmaul Husna (99 Names of Allah) — Deen360', bn: 'আসমাউল হুসনা (৯৯ নাম) — Deen360' },
+  guides: { en: 'Wudu, Salah & Hajj Worship Guides — Deen360', bn: 'অযু, নামাজ ও হজ নির্দেশিকা — Deen360' },
+  profile: { en: 'Spiritual Profile — Deen360', bn: 'ব্যক্তিগত প্রোফাইল — Deen360', private: true },
+  settings: { en: 'Settings & Preferences — Deen360', bn: 'সেটিংস — Deen360', private: true },
+  admin: { en: 'Admin & Verification Console — Deen360', bn: 'অ্যাডমিন কনসোল — Deen360', private: true },
+};
 
 function isAutostartRequested(): boolean {
   if (typeof window === 'undefined') return false;
   return new URLSearchParams(window.location.search).get('autostart') === '1';
+}
+
+function getInitialRoute(): AppRoute {
+  if (typeof window === 'undefined') return 'home';
+  if (window.location.pathname === '/admin') return 'admin';
+  const param = new URLSearchParams(window.location.search).get('route') as AppRoute | null;
+  if (param && param in ROUTE_TITLES) return param;
+  return 'home';
+}
+
+function RouteSkeleton() {
+  return (
+    <div className="space-y-4 py-4" aria-busy="true">
+      <div className="d360-skeleton h-8 w-56 rounded-xl" />
+      <div className="d360-skeleton h-4 w-80 max-w-full rounded-lg" />
+      <div className="grid gap-4 sm:grid-cols-2 pt-2">
+        <div className="d360-skeleton h-32 rounded-2xl" />
+        <div className="d360-skeleton h-32 rounded-2xl" />
+      </div>
+    </div>
+  );
 }
 
 export default function App() {
@@ -42,22 +122,66 @@ export default function App() {
 
   const autostart = useMemo(() => isAutostartRequested(), []);
   const [showSplash, setShowSplash] = useState<boolean>(() => !autostart);
-  const [activeRoute, setActiveRoute] = useState<AppRoute>('home');
+  const [activeRoute, setActiveRoute] = useState<AppRoute>(() => getInitialRoute());
   const [pendingSurahNumber, setPendingSurahNumber] = useState<number | null>(null);
   const [now, setNow] = useState<Date>(() => new Date());
 
-  // If autostart=1 is passed, mark onboarding bypassed for direct verification
   useEffect(() => {
     if (autostart && !preferences.hasCompletedOnboarding) {
       updatePreferences({ hasCompletedOnboarding: true });
     }
   }, [autostart, preferences.hasCompletedOnboarding, updatePreferences]);
 
-  // Live 1-second timer for accurate Prayer Countdown
+  // Dynamic per-route document title & robots meta for SEO hygiene
+  useEffect(() => {
+    const info = ROUTE_TITLES[activeRoute];
+    document.title = preferences.language === 'bn' ? info.bn : info.en;
+    const robotsMeta = document.querySelector('meta[name="robots"]');
+    if (robotsMeta) {
+      robotsMeta.setAttribute('content', info.private ? 'noindex, nofollow' : 'index, follow');
+    }
+  }, [activeRoute, preferences.language]);
+
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(id);
   }, []);
+
+  // Automatically resolve the user's nearest district once if geolocation permission is already granted
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('geolocation' in navigator)) return;
+    if (window.localStorage.getItem('deen360_auto_geo_v1') === '1') return;
+    const checkAndLocate = async () => {
+      try {
+        if (navigator.permissions && navigator.permissions.query) {
+          const perm = await navigator.permissions.query({ name: 'geolocation' });
+          if (perm.state !== 'granted') return;
+        } else {
+          return;
+        }
+        window.localStorage.setItem('deen360_auto_geo_v1', '1');
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            const lat = Number(pos.coords.latitude.toFixed(4));
+            const lng = Number(pos.coords.longitude.toFixed(4));
+            const nearest = findNearestCity(lat, lng, CITY_PRESETS, 90);
+            if (nearest) {
+              updatePreferences({
+                cityId: nearest.city.id,
+                customLocation: null,
+                calculationMethod: nearest.city.defaultMethod,
+              });
+            }
+          },
+          () => {},
+          { timeout: 6000 }
+        );
+      } catch {
+        // Ignore browsers without Permissions API
+      }
+    };
+    void checkAndLocate();
+  }, [updatePreferences]);
 
   const activeCoords = useMemo(() => {
     if (preferences.customLocation) {
@@ -81,7 +205,8 @@ export default function App() {
         activeCoords.lng,
         activeCoords.utcOffsetHours,
         preferences.calculationMethod,
-        preferences.asrMadhhab
+        preferences.asrMadhhab,
+        preferences.prayerOffsets
       ),
     [
       todayKey,
@@ -90,6 +215,7 @@ export default function App() {
       activeCoords.utcOffsetHours,
       preferences.calculationMethod,
       preferences.asrMadhhab,
+      preferences.prayerOffsets,
     ]
   );
 
@@ -137,10 +263,7 @@ export default function App() {
 
   if (showSplash) {
     return (
-      <SplashScreen
-        language={preferences.language}
-        onComplete={handleSplashComplete}
-      />
+      <SplashScreen language={preferences.language} onComplete={handleSplashComplete} />
     );
   }
 
@@ -155,126 +278,183 @@ export default function App() {
   }
 
   return (
-    <AppShell
-      activeRoute={activeRoute}
-      onNavigate={handleNavigate}
+    <QuranAudioProvider
       language={preferences.language}
-      theme={preferences.theme}
-      onCycleTheme={handleCycleTheme}
-      onToggleLanguage={handleToggleLanguage}
-      displayName={preferences.displayName}
+      onRecordRead={store.setLastReadQuran}
     >
-      <ErrorBoundary language={preferences.language} resetKey={activeRoute}>
-        <AnimatePresence mode="wait">
-        <motion.div
-          key={activeRoute}
-          initial={preferences.reducedMotion ? false : { opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={preferences.reducedMotion ? undefined : { opacity: 0, y: -4 }}
-          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-        >
-          {activeRoute === 'home' && (
-            <HomeDashboard
-              state={state}
-              schedule={prayerSchedule}
-              nextPrayer={nextPrayerInfo}
-              hijriDate={hijriDate}
-              todayKey={todayKey}
-              nowDate={now}
-              onTogglePrayer={(prayer) => store.togglePrayerLogged(todayKey, prayer)}
-              onNavigate={handleNavigate}
-              onOpenSurah={handleOpenSurah}
-            />
-          )}
+      <AppShell
+        activeRoute={activeRoute}
+        onNavigate={handleNavigate}
+        language={preferences.language}
+        theme={preferences.theme}
+        onCycleTheme={handleCycleTheme}
+        onToggleLanguage={handleToggleLanguage}
+        displayName={preferences.displayName}
+      >
+        <ErrorBoundary language={preferences.language} resetKey={activeRoute}>
+          <Suspense fallback={<RouteSkeleton />}>
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={activeRoute}
+                initial={preferences.reducedMotion ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={preferences.reducedMotion ? undefined : { opacity: 0, y: -4 }}
+                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              >
+                {activeRoute === 'home' && (
+                  <HomeDashboard
+                    state={state}
+                    schedule={prayerSchedule}
+                    nextPrayer={nextPrayerInfo}
+                    hijriDate={hijriDate}
+                    todayKey={todayKey}
+                    nowDate={now}
+                    onTogglePrayer={(prayer) => store.togglePrayerLogged(todayKey, prayer)}
+                    onUpdatePreferences={updatePreferences}
+                    onNavigate={handleNavigate}
+                    onOpenSurah={handleOpenSurah}
+                  />
+                )}
 
-          {activeRoute === 'quran' && (
-            <QuranReader
-              state={state}
-              initialSurahNumber={pendingSurahNumber}
-              onClearInitialSurah={handleClearPendingSurah}
-              onUpdatePreferences={updatePreferences}
-              onToggleBookmark={store.toggleQuranBookmark}
-              onRecordRead={store.setLastReadQuran}
-            />
-          )}
+              {activeRoute === 'quran' && (
+                <QuranReader
+                  state={state}
+                  initialSurahNumber={pendingSurahNumber}
+                  onClearInitialSurah={handleClearPendingSurah}
+                  onUpdatePreferences={updatePreferences}
+                  onToggleBookmark={store.toggleQuranBookmark}
+                  onRecordRead={store.setLastReadQuran}
+                  onToggleKhatamJuz={store.toggleKhatamJuz}
+                  onToggleMemorizedSurah={store.toggleMemorizedSurah}
+                />
+              )}
 
-          {activeRoute === 'hadith' && (
-            <HadithReader
-              state={state}
-              onToggleBookmark={store.toggleHadithBookmark}
-            />
-          )}
+              {activeRoute === 'hadith' && (
+                <HadithReader
+                  state={state}
+                  onToggleBookmark={store.toggleHadithBookmark}
+                />
+              )}
 
-          {activeRoute === 'ai' && (
-            <AiScholarChat
-              language={preferences.language}
-              messages={state.chatMessages}
-              onAppendMessages={store.appendChatMessages}
-              onClearMessages={store.clearChatMessages}
-            />
-          )}
+              {activeRoute === 'ai' && (
+                <AiScholarChat
+                  language={preferences.language}
+                  messages={state.chatMessages}
+                  onAppendMessages={store.appendChatMessages}
+                  onUpdateFeedback={store.updateChatMessageFeedback}
+                  onClearMessages={store.clearChatMessages}
+                />
+              )}
 
-          {activeRoute === 'tools' && (
-            <ToolsHub
-              state={state}
-              hijriDate={hijriDate}
-              onNavigate={handleNavigate}
-            />
-          )}
+              {activeRoute === 'tools' && (
+                <ToolsHub
+                  state={state}
+                  hijriDate={hijriDate}
+                  onNavigate={handleNavigate}
+                />
+              )}
 
-          {activeRoute === 'qibla' && (
-            <QiblaCompass
-              preferences={preferences}
-              onUpdatePreferences={updatePreferences}
-            />
-          )}
+              {activeRoute === 'qibla' && (
+                <QiblaCompass
+                  preferences={preferences}
+                  onUpdatePreferences={updatePreferences}
+                />
+              )}
 
-          {activeRoute === 'tasbih' && (
-            <DigitalTasbih
-              state={state}
-              onSelectPreset={store.selectTasbihPreset}
-              onIncrement={store.incrementTasbih}
-              onResetCurrent={store.resetActiveTasbih}
-              onAddCustom={store.addCustomDhikr}
-              onUpdatePreferences={updatePreferences}
-            />
-          )}
+              {activeRoute === 'tasbih' && (
+                <DigitalTasbih
+                  state={state}
+                  onSelectPreset={store.selectTasbihPreset}
+                  onIncrement={store.incrementTasbih}
+                  onResetCurrent={store.resetActiveTasbih}
+                  onAddCustom={store.addCustomDhikr}
+                  onUpdatePreferences={updatePreferences}
+                />
+              )}
 
-          {activeRoute === 'ramadan' && (
-            <RamadanDashboard
-              state={state}
-              schedule={prayerSchedule}
-              todayKey={todayKey}
-              onCycleDay={store.cycleRamadanDay}
-              onToggleChecklist={(key) => store.toggleRamadanChecklist(todayKey, key)}
-            />
-          )}
+              {activeRoute === 'ramadan' && (
+                <RamadanDashboard
+                  state={state}
+                  schedule={prayerSchedule}
+                  todayKey={todayKey}
+                  onCycleDay={store.cycleRamadanDay}
+                  onToggleChecklist={(key) => store.toggleRamadanChecklist(todayKey, key)}
+                />
+              )}
 
-          {activeRoute === 'calendar' && <IslamicCalendar preferences={preferences} />}
+              {activeRoute === 'calendar' && <IslamicCalendar preferences={preferences} />}
 
-          {activeRoute === 'profile' && (
-            <ProfileView
-              state={state}
-              onUpdatePreferences={updatePreferences}
-              onOpenSurah={handleOpenSurah}
-              onNavigate={handleNavigate}
-            />
-          )}
+              {activeRoute === 'zakat' && (
+                <ZakatCalculator
+                  language={preferences.language}
+                  onBack={() => handleNavigate('tools')}
+                />
+              )}
 
-          {activeRoute === 'settings' && (
-            <SettingsView
-              preferences={preferences}
-              onUpdatePreferences={updatePreferences}
-              onReplayOnboarding={() => {
-                updatePreferences({ hasCompletedOnboarding: false });
-                setShowSplash(true);
-              }}
-              onResetAllData={store.resetAllData}
-            />
-          )}
-        </motion.div>
-        </AnimatePresence>
+              {activeRoute === 'duas' && (
+                <DuaLibrary
+                  language={preferences.language}
+                  bookmarks={state.duaBookmarks}
+                  arabicFontSize={preferences.arabicFontSize}
+                  onToggleBookmark={store.toggleDuaBookmark}
+                  onBack={() => handleNavigate('tools')}
+                />
+              )}
+
+              {activeRoute === 'asmaul' && (
+                <AsmaulHusnaView
+                  language={preferences.language}
+                  onBack={() => handleNavigate('tools')}
+                />
+              )}
+
+              {activeRoute === 'guides' && (
+                <WorshipGuidesView
+                  language={preferences.language}
+                  onBack={() => handleNavigate('tools')}
+                />
+              )}
+
+              {activeRoute === 'profile' && (
+                <ProfileView
+                  state={state}
+                  onUpdatePreferences={updatePreferences}
+                  onOpenSurah={handleOpenSurah}
+                  onExportData={store.exportUserData}
+                  onNavigate={handleNavigate}
+                />
+              )}
+
+              {activeRoute === 'settings' && (
+                <SettingsView
+                  preferences={preferences}
+                  onUpdatePreferences={updatePreferences}
+                  onReplayOnboarding={() => {
+                    updatePreferences({ hasCompletedOnboarding: false });
+                    setShowSplash(true);
+                  }}
+                  onExportData={store.exportUserData}
+                  onResetAllData={store.resetAllData}
+                  onNavigate={handleNavigate}
+                />
+              )}
+
+              {activeRoute === 'admin' && (
+                <AdminDashboard
+                  language={preferences.language}
+                  onBack={() => handleNavigate('settings')}
+                />
+              )}
+            </motion.div>
+          </AnimatePresence>
+        </Suspense>
       </ErrorBoundary>
+      <QuranMiniPlayer
+        language={preferences.language}
+        hidden={activeRoute === 'quran'}
+        onOpenSurah={handleOpenSurah}
+      />
     </AppShell>
+  </QuranAudioProvider>
   );
 }

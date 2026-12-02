@@ -11,7 +11,8 @@ import type {
 } from '../types';
 import { getDateKey, incrementTasbihState } from '../utils/islamicMath';
 
-const STORAGE_KEY = 'deen360_state_v1';
+const STORAGE_KEY = 'deen360_state_v2';
+const LEGACY_STORAGE_KEY = 'deen360_state_v1';
 
 export const DEFAULT_CHECKLIST: RamadanChecklistState = {
   suhoor: false,
@@ -29,11 +30,12 @@ export function createDefaultState(): DeenAppState {
       hasCompletedOnboarding: true,
       displayName: '',
       theme: 'light',
-      language: 'en',
+      language: 'bn',
       cityId: 'dhaka',
       customLocation: null,
       calculationMethod: 'karachi',
       asrMadhhab: 'hanafi',
+      prayerOffsets: {},
       hijriOffsetDays: 0,
       arabicFontSize: 28,
       showTransliteration: true,
@@ -46,12 +48,25 @@ export function createDefaultState(): DeenAppState {
       tasbihSound: false,
       reducedMotion: false,
       highContrast: false,
+      elderlyMode: false,
+      lowDataMode: false,
+      ramadanModeEnabled: true,
+      prayerReminders: {
+        fajr: false,
+        dhuhr: false,
+        asr: false,
+        maghrib: false,
+        isha: false,
+      },
     },
     prayersLoggedByDate: {},
-    quranBookmarks: ['1:1', '2:255'],
-    hadithBookmarks: ['bukhari-1'],
-    lastReadQuran: { surahNumber: 1, ayahNumber: 1 },
-    versesReadToday: { dateKey: today, count: 7 },
+    quranBookmarks: [],
+    hadithBookmarks: [],
+    duaBookmarks: [],
+    khatamCompletedJuz: [],
+    memorizedSurahs: [],
+    lastReadQuran: null,
+    versesReadToday: { dateKey: today, count: 0 },
     tasbih: {
       activePresetId: 'subhanallah',
       countsByPreset: { subhanallah: 0 },
@@ -61,11 +76,7 @@ export function createDefaultState(): DeenAppState {
       lastDateKey: today,
       customPresets: [],
     },
-    ramadanFasts: {
-      1: 'fasted',
-      2: 'fasted',
-      3: 'fasted',
-    },
+    ramadanFasts: {},
     ramadanChecklistByDate: {},
     chatMessages: [],
   };
@@ -75,12 +86,21 @@ function loadInitialState(): DeenAppState {
   const fallback = createDefaultState();
   if (typeof window === 'undefined') return fallback;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw =
+      window.localStorage.getItem(STORAGE_KEY) ?? window.localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<DeenAppState>;
-    const mergedPrefs = {
+    const mergedPrefs: UserPreferences = {
       ...fallback.preferences,
       ...(parsed.preferences ?? {}),
+      prayerOffsets: {
+        ...fallback.preferences.prayerOffsets,
+        ...(parsed.preferences?.prayerOffsets ?? {}),
+      },
+      prayerReminders: {
+        ...fallback.preferences.prayerReminders,
+        ...(parsed.preferences?.prayerReminders ?? {}),
+      },
     };
     if (mergedPrefs.displayName?.trim() === 'Tariq Rahman') {
       mergedPrefs.displayName = '';
@@ -89,6 +109,9 @@ function loadInitialState(): DeenAppState {
       ...fallback,
       ...parsed,
       preferences: mergedPrefs,
+      duaBookmarks: Array.isArray(parsed.duaBookmarks) ? parsed.duaBookmarks : [],
+      khatamCompletedJuz: Array.isArray(parsed.khatamCompletedJuz) ? parsed.khatamCompletedJuz : [],
+      memorizedSurahs: Array.isArray(parsed.memorizedSurahs) ? parsed.memorizedSurahs : [],
       tasbih: {
         ...fallback.tasbih,
         ...(parsed.tasbih ?? {}),
@@ -102,7 +125,6 @@ function loadInitialState(): DeenAppState {
 export function useDeenStore() {
   const [state, setState] = useState<DeenAppState>(loadInitialState);
 
-  // Persist to localStorage
   useEffect(() => {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -111,10 +133,9 @@ export function useDeenStore() {
     }
   }, [state]);
 
-  // Apply theme, language, contrast, reduced motion classes to <html>
   useEffect(() => {
     const root = document.documentElement;
-    root.classList.remove('dark', 'amoled', 'high-contrast', 'reduced-motion');
+    root.classList.remove('dark', 'amoled', 'high-contrast', 'reduced-motion', 'elderly-mode');
 
     if (state.preferences.theme === 'dark') {
       root.classList.add('dark');
@@ -130,12 +151,17 @@ export function useDeenStore() {
       root.classList.add('reduced-motion');
     }
 
+    if (state.preferences.elderlyMode) {
+      root.classList.add('elderly-mode');
+    }
+
     root.lang = state.preferences.language;
   }, [
     state.preferences.theme,
     state.preferences.language,
     state.preferences.highContrast,
     state.preferences.reducedMotion,
+    state.preferences.elderlyMode,
   ]);
 
   const updatePreferences = useCallback((patch: Partial<UserPreferences>) => {
@@ -195,6 +221,42 @@ export function useDeenStore() {
         hadithBookmarks: exists
           ? prev.hadithBookmarks.filter((item) => item !== id)
           : [id, ...prev.hadithBookmarks],
+      };
+    });
+  }, []);
+
+  const toggleDuaBookmark = useCallback((id: string) => {
+    setState((prev) => {
+      const exists = prev.duaBookmarks.includes(id);
+      return {
+        ...prev,
+        duaBookmarks: exists
+          ? prev.duaBookmarks.filter((item) => item !== id)
+          : [id, ...prev.duaBookmarks],
+      };
+    });
+  }, []);
+
+  const toggleKhatamJuz = useCallback((juzNumber: number) => {
+    setState((prev) => {
+      const exists = prev.khatamCompletedJuz.includes(juzNumber);
+      return {
+        ...prev,
+        khatamCompletedJuz: exists
+          ? prev.khatamCompletedJuz.filter((j) => j !== juzNumber)
+          : [...prev.khatamCompletedJuz, juzNumber].sort((a, b) => a - b),
+      };
+    });
+  }, []);
+
+  const toggleMemorizedSurah = useCallback((surahNumber: number) => {
+    setState((prev) => {
+      const exists = prev.memorizedSurahs.includes(surahNumber);
+      return {
+        ...prev,
+        memorizedSurahs: exists
+          ? prev.memorizedSurahs.filter((s) => s !== surahNumber)
+          : [...prev.memorizedSurahs, surahNumber].sort((a, b) => a - b),
       };
     });
   }, []);
@@ -287,13 +349,48 @@ export function useDeenStore() {
     }));
   }, []);
 
+  const updateChatMessageFeedback = useCallback(
+    (messageId: string, feedback: 'helpful' | 'reported') => {
+      setState((prev) => ({
+        ...prev,
+        chatMessages: prev.chatMessages.map((msg) =>
+          msg.id === messageId ? { ...msg, feedback } : msg
+        ),
+      }));
+    },
+    []
+  );
+
   const clearChatMessages = useCallback(() => {
     setState((prev) => ({ ...prev, chatMessages: [] }));
   }, []);
 
+  const exportUserData = useCallback(() => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      application: 'Deen360',
+      schemaVersion: 2,
+      data: state,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `deen360-backup-${getDateKey(new Date())}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }, [state]);
+
   const resetAllData = useCallback(() => {
     const fresh = createDefaultState();
     fresh.preferences.hasCompletedOnboarding = true;
+    try {
+      window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
     setState(fresh);
   }, []);
 
@@ -304,6 +401,9 @@ export function useDeenStore() {
     toggleQuranBookmark,
     setLastReadQuran,
     toggleHadithBookmark,
+    toggleDuaBookmark,
+    toggleKhatamJuz,
+    toggleMemorizedSurah,
     selectTasbihPreset,
     incrementTasbih,
     resetActiveTasbih,
@@ -311,7 +411,9 @@ export function useDeenStore() {
     cycleRamadanDay,
     toggleRamadanChecklist,
     appendChatMessages,
+    updateChatMessageFeedback,
     clearChatMessages,
+    exportUserData,
     resetAllData,
   };
 }

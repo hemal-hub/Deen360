@@ -1,9 +1,11 @@
 import type { ReactNode } from 'react';
 import {
   BookOpen,
+  Calculator,
   Calendar,
   Compass,
   Grid2x2,
+  HeartHandshake,
   Home,
   MessageSquareText,
   Moon,
@@ -51,6 +53,8 @@ export function AppShell({
   ];
 
   const utilityRoutes: Array<{ id: AppRoute; label: string; Icon: typeof Compass }> = [
+    { id: 'duas', label: t.nav.duas, Icon: HeartHandshake },
+    { id: 'zakat', label: t.nav.zakat, Icon: Calculator },
     { id: 'qibla', label: t.nav.qibla, Icon: Compass },
     { id: 'tasbih', label: t.nav.tasbih, Icon: CircleDot },
     { id: 'ramadan', label: t.nav.ramadan, Icon: Moon },
@@ -62,7 +66,11 @@ export function AppShell({
     activeRoute === 'qibla' ||
     activeRoute === 'tasbih' ||
     activeRoute === 'ramadan' ||
-    activeRoute === 'calendar';
+    activeRoute === 'calendar' ||
+    activeRoute === 'zakat' ||
+    activeRoute === 'duas' ||
+    activeRoute === 'asmaul' ||
+    activeRoute === 'guides';
 
   const initials = displayName
     .trim()
@@ -183,7 +191,7 @@ export function AppShell({
                   : 'hover:bg-[var(--d360-surface-muted)]'
               }`}
             >
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#046A4E] text-xs font-semibold text-white">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#064E3B] text-xs font-semibold text-white">
                 {displayName.trim() ? initials : <User className="h-4 w-4" />}
               </span>
               <span className="text-sm font-medium truncate">

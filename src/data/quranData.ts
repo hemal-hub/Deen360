@@ -10,6 +10,8 @@ export const QURAN_SURAHS: QuranSurah[] = [
     meaningBn: 'সূচনা',
     revelationType: 'Makki',
     totalAyahs: 7,
+    juzStart: 1,
+    sourceAttribution: 'Tanzil Uthmani · Sahih International · Muhiuddin Khan (Offline Bundle)',
     ayahs: [
       {
         numberInSurah: 1,
@@ -74,7 +76,9 @@ export const QURAN_SURAHS: QuranSurah[] = [
     meaningBn: 'গাভী — নির্বাচিত আয়াতসমূহ',
     revelationType: 'Madani',
     totalAyahs: 286,
+    juzStart: 1,
     isExcerpt: true,
+    sourceAttribution: 'Tanzil Uthmani · Sahih International · Muhiuddin Khan (Offline Excerpt)',
     ayahs: [
       {
         numberInSurah: 255,
@@ -109,7 +113,9 @@ export const QURAN_SURAHS: QuranSurah[] = [
     meaningBn: 'ইয়াসীন',
     revelationType: 'Makki',
     totalAyahs: 83,
+    juzStart: 22,
     isExcerpt: true,
+    sourceAttribution: 'Tanzil Uthmani · Sahih International · Muhiuddin Khan (Offline Excerpt)',
     ayahs: [
       {
         numberInSurah: 1,
@@ -157,7 +163,9 @@ export const QURAN_SURAHS: QuranSurah[] = [
     meaningBn: 'পরম করুণাময়',
     revelationType: 'Madani',
     totalAyahs: 78,
+    juzStart: 27,
     isExcerpt: true,
+    sourceAttribution: 'Tanzil Uthmani · Sahih International · Muhiuddin Khan (Offline Excerpt)',
     ayahs: [
       {
         numberInSurah: 1,
@@ -205,7 +213,9 @@ export const QURAN_SURAHS: QuranSurah[] = [
     meaningBn: 'সার্বভৌমত্ব',
     revelationType: 'Makki',
     totalAyahs: 30,
+    juzStart: 29,
     isExcerpt: true,
+    sourceAttribution: 'Tanzil Uthmani · Sahih International · Muhiuddin Khan (Offline Excerpt)',
     ayahs: [
       {
         numberInSurah: 1,
@@ -248,6 +258,8 @@ export const QURAN_SURAHS: QuranSurah[] = [
     meaningBn: 'পূর্বাহ্নের উজ্জ্বল আলো',
     revelationType: 'Makki',
     totalAyahs: 11,
+    juzStart: 30,
+    sourceAttribution: 'Tanzil Uthmani · Sahih International · Muhiuddin Khan (Offline Bundle)',
     ayahs: [
       {
         numberInSurah: 1,
@@ -337,6 +349,8 @@ export const QURAN_SURAHS: QuranSurah[] = [
     meaningBn: 'বক্ষ প্রশস্তকরণ',
     revelationType: 'Makki',
     totalAyahs: 8,
+    juzStart: 30,
+    sourceAttribution: 'Tanzil Uthmani · Sahih International · Muhiuddin Khan (Offline Bundle)',
     ayahs: [
       {
         numberInSurah: 1,
@@ -405,6 +419,8 @@ export const QURAN_SURAHS: QuranSurah[] = [
     meaningBn: 'মহিমান্বিত রজনী',
     revelationType: 'Makki',
     totalAyahs: 5,
+    juzStart: 30,
+    sourceAttribution: 'Tanzil Uthmani · Sahih International · Muhiuddin Khan (Offline Bundle)',
     ayahs: [
       {
         numberInSurah: 1,
@@ -454,6 +470,8 @@ export const QURAN_SURAHS: QuranSurah[] = [
     meaningBn: 'সময়',
     revelationType: 'Makki',
     totalAyahs: 3,
+    juzStart: 30,
+    sourceAttribution: 'Tanzil Uthmani · Sahih International · Muhiuddin Khan (Offline Bundle)',
     ayahs: [
       {
         numberInSurah: 1,
@@ -491,6 +509,8 @@ export const QURAN_SURAHS: QuranSurah[] = [
     meaningBn: 'প্রাচুর্য',
     revelationType: 'Makki',
     totalAyahs: 3,
+    juzStart: 30,
+    sourceAttribution: 'Tanzil Uthmani · Sahih International · Muhiuddin Khan (Offline Bundle)',
     ayahs: [
       {
         numberInSurah: 1,
@@ -524,6 +544,8 @@ export const QURAN_SURAHS: QuranSurah[] = [
     meaningBn: 'একত্ববাদ',
     revelationType: 'Makki',
     totalAyahs: 4,
+    juzStart: 30,
+    sourceAttribution: 'Tanzil Uthmani · Sahih International · Muhiuddin Khan (Offline Bundle)',
     ayahs: [
       {
         numberInSurah: 1,
@@ -564,6 +586,8 @@ export const QURAN_SURAHS: QuranSurah[] = [
     meaningBn: 'ঊষা',
     revelationType: 'Makki',
     totalAyahs: 5,
+    juzStart: 30,
+    sourceAttribution: 'Tanzil Uthmani · Sahih International · Muhiuddin Khan (Offline Bundle)',
     ayahs: [
       {
         numberInSurah: 1,
@@ -611,6 +635,8 @@ export const QURAN_SURAHS: QuranSurah[] = [
     meaningBn: 'মানবজাতি',
     revelationType: 'Makki',
     totalAyahs: 6,
+    juzStart: 30,
+    sourceAttribution: 'Tanzil Uthmani · Sahih International · Muhiuddin Khan (Offline Bundle)',
     ayahs: [
       {
         numberInSurah: 1,
