@@ -85,36 +85,81 @@ export function AiScholarChat({
     try {
       const historyPayload = messages
         .slice(-8)
-        .filter((m, idx, arr) => !(options?.isRetry && idx === arr.length - 1 && m.role === 'user' && m.content === trimmed))
+        .filter(
+          (m, idx, arr) =>
+            !(
+              options?.isRetry &&
+              idx === arr.length - 1 &&
+              m.role === 'user' &&
+              m.content === trimmed
+            )
+        )
         .map((m) => ({ role: m.role, content: m.content }));
 
-      const response = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          message: trimmed,
-          language,
-          history: historyPayload,
-        }),
-      });
+      const callChatApi = async () => {
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          credentials: 'include',
+          cache: 'no-store',
+          signal: controller.signal,
+          body: JSON.stringify({
+            message: trimmed,
+            language,
+            history: historyPayload,
+          }),
+        });
+        const rawText = await res.text();
+        let parsed: { reply?: string; error?: string } = {};
+        try {
+          parsed = JSON.parse(rawText) as { reply?: string; error?: string };
+        } catch {
+          parsed = {};
+        }
+        return { res, parsed, isJson: rawText.trim().startsWith('{') };
+      };
 
-      const rawText = await response.text();
-      let data: { reply?: string; error?: string } = {};
-      try {
-        data = JSON.parse(rawText) as { reply?: string; error?: string };
-      } catch {
-        data = {};
+      let result = await callChatApi();
+
+      // Automatic silent retry once on transient 502/503/504 server spikes
+      if (!result.res.ok && [502, 503, 504].includes(result.res.status)) {
+        await new Promise((r) => window.setTimeout(r, 1200));
+        result = await callChatApi();
       }
+
+      const { res: response, parsed: data, isJson } = result;
 
       if (!response.ok || !data.reply) {
         setLastFailedPrompt(trimmed);
-        setErrorMsg(
-          data.error ||
-            (language === 'bn'
-              ? 'এই মুহূর্তে উত্তর পাওয়া যায়নি। নিচের বাটনে ট্যাপ করে আবার চেষ্টা করুন।'
-              : 'Unable to receive a response right now. Please tap Retry below.')
-        );
+        if (data.error) {
+          setErrorMsg(data.error);
+        } else if (
+          response.redirected ||
+          response.status === 401 ||
+          response.status === 403 ||
+          (!isJson && response.status === 200)
+        ) {
+          setErrorMsg(
+            language === 'bn'
+              ? 'সেশন মেয়াদ শেষ হয়েছে বা লগইন প্রয়োজন। অনুগ্রহ করে ব্রাউজারে অ্যাপটি খুলে আবার চেষ্টা করুন।'
+              : 'Your session expired or requires sign-in. Please reopen the app in your browser and try again.'
+          );
+        } else if (response.status === 404 || response.status === 405) {
+          setErrorMsg(
+            language === 'bn'
+              ? 'AI ব্যাকএন্ড সার্ভার পাওয়া যায়নি। অনুগ্রহ করে অ্যাপটি পুনরায় Deploy করে ব্যবহার করুন।'
+              : 'The AI backend endpoint is unavailable on this host. Please redeploy the full-stack app.'
+          );
+        } else {
+          setErrorMsg(
+            language === 'bn'
+              ? 'সার্ভার সাময়িকভাবে ব্যস্ত আছে। কয়েক সেকেন্ড পর "আবার চেষ্টা করুন" ট্যাপ করুন।'
+              : 'The AI server is temporarily busy. Please tap Retry in a few seconds.'
+          );
+        }
         return;
       }
 
@@ -128,14 +173,19 @@ export function AiScholarChat({
     } catch (err) {
       setLastFailedPrompt(trimmed);
       const isTimeout = err instanceof DOMException && err.name === 'AbortError';
+      const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
       setErrorMsg(
-        isTimeout
+        isOffline
           ? language === 'bn'
-            ? 'উত্তর আসতে বেশি সময় লাগছে। অনুগ্রহ করে আবার চেষ্টা করুন।'
-            : 'The request timed out. Please try again.'
-          : language === 'bn'
-            ? 'সার্ভারের সাথে সংযোগ বিচ্ছিন্ন হয়েছে। ইন্টারনেট যাচাই করে আবার চেষ্টা করুন।'
-            : 'Network error while reaching the AI assistant. Please check your connection and try again.'
+            ? 'ইন্টারনেট সংযোগ বন্ধ রয়েছে। অনলাইনে এসে আবার চেষ্টা করুন।'
+            : 'You appear to be offline. Reconnect to the internet and tap Retry.'
+          : isTimeout
+            ? language === 'bn'
+              ? 'উত্তর আসতে বেশি সময় লাগছে। অনুগ্রহ করে আবার চেষ্টা করুন।'
+              : 'The request timed out. Please try again.'
+            : language === 'bn'
+              ? 'সার্ভারের সাথে সংযোগ বিচ্ছিন্ন হয়েছে। ইন্টারনেট যাচাই করে আবার চেষ্টা করুন।'
+              : 'Network error while reaching the AI assistant. Please check your connection and try again.'
       );
     } finally {
       window.clearTimeout(timeoutId);

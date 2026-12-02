@@ -112,6 +112,32 @@ function buildConversationContents(history: IncomingMessage[], latestUserMessage
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
+  app.use(
+    (
+      err: Error & { status?: number; type?: string },
+      req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (req.path.startsWith('/api') && err) {
+        res.status(err.status || 400).json({ error: 'Invalid request payload.' });
+        return;
+      }
+      next(err);
+    }
+  );
+
+  // Ensure API routes are never cached by browsers or Service Workers and handle preflight cleanly
+  app.use('/api', (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method === 'OPTIONS') {
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -243,8 +269,8 @@ async function startServer() {
 
       const attempts: Array<{ model: string; thinkingLevel: ThinkingLevel; backoffMs: number }> = [
         { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, backoffMs: 0 },
-        { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, backoffMs: 700 },
-        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, backoffMs: 1600 },
+        { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, backoffMs: 400 },
+        { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, backoffMs: 1200 },
       ];
 
       let replyText = '';
@@ -265,7 +291,7 @@ async function startServer() {
               },
             }),
             new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error('AI_TIMEOUT')), 18_000)
+              setTimeout(() => reject(new Error('AI_TIMEOUT')), 12_000)
             ),
           ]);
           replyText = response.text?.trim() ?? '';

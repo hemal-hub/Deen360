@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, BookOpen, Check, ScrollText } from 'lucide-react';
+import { ArrowRight, BookOpen, Check, ScrollText, User } from 'lucide-react';
 import { HADITH_COLLECTION } from '../data/hadithData';
 import { getText } from '../data/i18n';
 import { QURAN_SURAHS } from '../data/quranData';
@@ -47,17 +47,15 @@ export function ProfileView({
 
   const savedHadithItems = HADITH_COLLECTION.filter((h) => hadithBookmarks.includes(h.id));
 
-  const initials =
-    preferences.displayName
-      .trim()
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((p) => p[0]?.toUpperCase() ?? '')
-      .join('') || 'D';
+  const trimmedName = preferences.displayName.trim();
+  const initials = trimmedName
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? '')
+    .join('');
 
   const handleSaveName = () => {
     const cleaned = nameDraft.trim();
-    if (!cleaned) return;
     onUpdatePreferences({ displayName: cleaned });
     setSavedNotice(true);
     window.setTimeout(() => setSavedNotice(false), 1600);
@@ -76,10 +74,12 @@ export function ProfileView({
       <section className="d360-card rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
         <div className="flex items-center gap-4">
           <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#046A4E] to-[#023A2B] text-xl font-bold text-white">
-            {initials}
+            {initials || <User className="h-7 w-7" />}
           </div>
           <div>
-            <p className="text-lg font-bold">{preferences.displayName}</p>
+            <p className="text-lg font-bold">
+              {trimmedName || (isBn ? 'আমার প্রোফাইল' : 'My Profile')}
+            </p>
             <p className="text-xs text-[var(--d360-text-muted)]">
               {isBn ? 'Deen360 সদস্য' : 'Deen360 Member'} ·{' '}
               {preferences.asrMadhhab === 'hanafi' ? t.settings.hanafi : 'Standard'}
@@ -96,7 +96,8 @@ export function ProfileView({
             type="text"
             value={nameDraft}
             onChange={(e) => setNameDraft(e.target.value)}
-            className="flex-1 min-h-[44px] rounded-xl border border-[var(--d360-border)] bg-[var(--d360-bg)] px-3.5 text-sm"
+            placeholder={isBn ? 'আপনার নাম লিখুন (ঐচ্ছিক)' : 'Enter your name (optional)'}
+            className="flex-1 min-h-[44px] rounded-xl border border-[var(--d360-border)] bg-[var(--d360-bg)] px-3.5 text-sm placeholder:text-[var(--d360-text-muted)]"
           />
           <button
             type="button"

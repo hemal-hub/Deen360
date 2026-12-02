@@ -159,7 +159,9 @@ export function HomeDashboard({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
         <div>
           <p className="text-sm font-medium text-[var(--d360-emerald)]">
-            {t.greeting}, {preferences.displayName}
+            {preferences.displayName.trim()
+              ? `${t.greeting}, ${preferences.displayName.trim()}`
+              : t.greeting}
           </p>
           <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-balance">
             {hijriFormatted}

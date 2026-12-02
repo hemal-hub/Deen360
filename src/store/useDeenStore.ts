@@ -27,7 +27,7 @@ export function createDefaultState(): DeenAppState {
   return {
     preferences: {
       hasCompletedOnboarding: true,
-      displayName: 'Tariq Rahman',
+      displayName: '',
       theme: 'light',
       language: 'en',
       cityId: 'dhaka',
@@ -78,13 +78,17 @@ function loadInitialState(): DeenAppState {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<DeenAppState>;
+    const mergedPrefs = {
+      ...fallback.preferences,
+      ...(parsed.preferences ?? {}),
+    };
+    if (mergedPrefs.displayName?.trim() === 'Tariq Rahman') {
+      mergedPrefs.displayName = '';
+    }
     return {
       ...fallback,
       ...parsed,
-      preferences: {
-        ...fallback.preferences,
-        ...(parsed.preferences ?? {}),
-      },
+      preferences: mergedPrefs,
       tasbih: {
         ...fallback.tasbih,
         ...(parsed.tasbih ?? {}),
